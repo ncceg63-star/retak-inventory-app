@@ -22,6 +22,7 @@
 
   var LS_KEY = 'retak_inventory_edits_v1';
   var EDITABLE = ['state', 'serial', 'block', 'floor', 'area', 'room', 'notes'];
+  var SYSTEM = ['archived', 'archived_at'];   // بتتكتب من أزرار الأرشفة بس
   var MODE = (global.RETAK_MODE === 'firebase') ? 'firebase' : 'local';
 
   var base = null;            // البيانات المرفقة (تُحمَّل عند الحاجة فقط)
@@ -48,9 +49,10 @@
   function merge(record, edit) {
     if (!edit) return record;
     var out = Object.assign({}, record);
-    EDITABLE.forEach(function (k) {
+    EDITABLE.concat(SYSTEM).forEach(function (k) {
       if (Object.prototype.hasOwnProperty.call(edit, k)) out[k] = edit[k];
     });
+    out.archived = !!out.archived;
     out._edited = true;
     out._updated_at = edit._updated_at || null;
     out._reviewed = !!edit._reviewed;
@@ -99,6 +101,7 @@
       var out = Object.assign({}, origin);
       Object.keys(doc).forEach(function (k) { if (k !== 'id') out[k] = doc[k]; });
       out.asset_code = code;
+      out.archived = !!doc.archived;
       out._edited = true;
       out._updated_at = doc._updated_at || null;
       out._reviewed = !!doc._reviewed;
@@ -145,7 +148,8 @@
     return sdk().then(function (api) {
       var fsMod = api.fsMod;
       var col = fsMod.collection(api.db, global.RETAK_FIRESTORE_COLLECTION || 'devices');
-      return fsMod.getDocs(col);
+      // من السيرفر مباشرة: عشان الأعداد ما تعلقش على نسخة قديمة في الكاش بعد أرشفة أو استرجاع
+      return fsMod.getDocs(col, { source: 'server' });
     }).then(function (snap) {
       docs = {};
       snap.forEach(function (d) { docs[d.id] = d.data(); });
@@ -217,7 +221,7 @@
 
     save: function (code, patch) {
       var clean = {};
-      EDITABLE.forEach(function (k) {
+      EDITABLE.concat(SYSTEM).forEach(function (k) {
         if (Object.prototype.hasOwnProperty.call(patch, k)) clean[k] = patch[k];
       });
       if (Object.prototype.hasOwnProperty.call(patch, '_reviewed')) clean._reviewed = !!patch._reviewed;
@@ -251,6 +255,51 @@
       writeEdits(edits);
       buildFromLocal();
       return Store.get(code);
+    },
+
+    /* أرشفة: المستند بيفضل في Firestore بكل بياناته، بس بيطلع من الأعداد والقوايم */
+    archive: function (code) {
+      return Store.save(code, { archived: true, archived_at: nowISO() });
+    },
+
+    restore: function (code) {
+      if (MODE === 'firebase') {
+        return sdk().then(function (api) {
+          var fsMod = api.fsMod;
+          var ref = fsMod.doc(api.db, global.RETAK_FIRESTORE_COLLECTION || 'devices', code);
+          return fsMod.updateDoc(ref, {
+            archived: fsMod.deleteField(),
+            archived_at: fsMod.deleteField(),
+            _updated_at: fsMod.deleteField()
+          });
+        }).then(function () {
+          if (docs[code]) { delete docs[code].archived; delete docs[code].archived_at; delete docs[code]._updated_at; }
+          buildFromFirestore();
+          return Store.get(code);
+        });
+      }
+      return Store.save(code, { archived: false, archived_at: null });
+    },
+
+    /* حذف نهائي: المستند بيتشال من Firestore */
+    remove: function (code) {
+      if (MODE === 'firebase') {
+        return sdk().then(function (api) {
+          var fsMod = api.fsMod;
+          var ref = fsMod.doc(api.db, global.RETAK_FIRESTORE_COLLECTION || 'devices', code);
+          return fsMod.deleteDoc(ref);
+        }).then(function () {
+          delete docs[code];
+          buildFromFirestore();
+          return true;
+        });
+      }
+      var edits = readEdits();
+      delete edits[code];
+      writeEdits(edits);
+      if (base) base = base.filter(function (d) { return d.asset_code !== code; });
+      buildFromLocal();
+      return Promise.resolve(true);
     },
 
     signIn: function (email, password) {

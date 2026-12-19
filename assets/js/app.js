@@ -45,8 +45,14 @@
     byCode: {},
     filters: { q: '', type: '', block: '', floor: '', area: '', state: '', review: '', sort: 'code' },
     shown: 60,
-    ready: false
+    ready: false,
+    archivedView: false
   };
+
+  /* الأجهزة النشطة = كل حاجة ما عدا المؤرشفة. كل الأعداد واللوحة بتتحسب من هنا. */
+  function activeRows() { return S.devices.filter(function (d) { return !d.archived; }); }
+  function archivedRows() { return S.devices.filter(function (d) { return !!d.archived; }); }
+  function rowSource() { return S.archivedView ? archivedRows() : activeRows(); }
 
   /* ---------- أدوات ---------- */
   function esc(s) {
@@ -92,7 +98,7 @@
   function filtered() {
     var f = S.filters;
     var q = f.q.trim().toLowerCase();
-    var out = S.devices.filter(function (d) {
+    var out = rowSource().filter(function (d) {
       if (f.type && d.type !== f.type) return false;
       if (f.block && (f.block === '__none__' ? !!d.block : d.block !== f.block)) return false;
       if (f.floor && (f.floor === '__none__' ? !!d.floor : d.floor !== f.floor)) return false;
@@ -188,7 +194,8 @@
   }
 
   function renderDashboard() {
-    var rows = S.devices;
+    var rows = activeRows();
+    var archCount = archivedRows().length;
     var tot = { working: 0, not_working: 0, unverified: 0, missing: 0 };
     var totalValue = 0, flagged = 0, unchecked = 0, edited = 0;
     var cats = {};        // type -> { n, st, value, blocks, floors }
@@ -261,6 +268,7 @@
           '<span><b>' + num(tot.unverified) + '</b> لم يُتحقق</span>' +
           '<span><b>' + num(tot.not_working) + '</b> لا يعمل</span>' +
           '<span><b>' + num(flagged) + '</b> عليها ملاحظات</span>' +
+          (archCount ? '<span><b>' + num(archCount) + '</b> مؤرشف</span>' : '') +
         '</div>' +
       '</section>' +
 
@@ -293,11 +301,13 @@
       '</div>' +
 
       '<div class="card">' +
-        '<div class="card-h"><h2>ابدأ من هنا</h2><span class="hint">' + num(edited) + ' جهاز معدّل على هذا الجهاز</span></div>' +
+        '<div class="card-h"><h2>ابدأ من هنا</h2><span class="hint">' + num(rows.length) + ' جهاز نشط' +
+          (archCount ? ' · ' + num(archCount) + ' مؤرشف' : '') + '</span></div>' +
         '<div class="detail-actions" style="margin-top:0">' +
           '<a class="btn" href="#/devices?state=not_working">أجهزة «لا يعمل» (' + num(tot.not_working) + ')</a>' +
           '<a class="btn btn-2" href="#/review">قائمة المراجعة (' + num(flagged) + ')</a>' +
           '<a class="btn btn-3" href="#/devices">كل الأجهزة</a>' +
+          (archCount ? '<a class="btn btn-3" href="#/archived">المؤرشفة (' + num(archCount) + ')</a>' : '') +
         '</div>' +
       '</div>' +
 
@@ -324,7 +334,8 @@
   }
 
   function renderDevices() {
-    var rows = S.devices;
+    var rows = rowSource();
+    var archTotal = archivedRows().length;
     var counts = {};
     var typeCount = {}, blockCount = {}, floorCount = {}, areaCount = {};
     rows.forEach(function (d) {
@@ -382,6 +393,7 @@
           '<button class="toggle" data-review="yes" aria-pressed="' + (S.filters.review === 'yes' ? 'true' : 'false') + '">عليها ملاحظات</button>' +
           '<button class="toggle" data-review="unchecked" aria-pressed="' + (S.filters.review === 'unchecked' ? 'true' : 'false') + '">لم تُراجَع بعد</button>' +
           '<button class="toggle" data-review="no" aria-pressed="' + (S.filters.review === 'no' ? 'true' : 'false') + '">سليمة من الملاحظات</button>' +
+          '<button class="toggle" id="btn-arch" aria-pressed="' + (S.archivedView ? 'true' : 'false') + '">🗄 المؤرشفة (' + num(archTotal) + ')</button>' +
           '<button class="toggle" id="btn-clear">مسح الفلاتر</button>' +
         '</div>' +
       '</div>' +
@@ -421,6 +433,13 @@
         renderListInto();
       });
     });
+    document.getElementById('btn-arch').addEventListener('click', function () {
+      S.archivedView = !S.archivedView;
+      S.shown = 60;
+      location.hash = S.archivedView ? '#/archived' : '#/devices';
+      renderDevices();
+      setTab(S.archivedView ? 'archived' : 'devices');
+    });
     document.getElementById('btn-clear').addEventListener('click', function () {
       S.filters = { q: '', type: '', block: '', floor: '', area: '', state: '', review: '', sort: 'code' };
       S.shown = 60;
@@ -437,9 +456,11 @@
     var rows = filtered();
     var slice = rows.slice(0, S.shown);
 
+    var srcTotal = rowSource().length;
     document.getElementById('count-line').innerHTML =
+      (S.archivedView ? '<span class="chip c-missing">مؤرشف</span> ' : '') +
       'بيظهر <b>' + num(slice.length) + '</b> من <b>' + num(rows.length) + '</b> صنف' +
-      (rows.length !== S.devices.length ? ' (مفلتر من ' + num(S.devices.length) + ')' : '');
+      (rows.length !== srcTotal ? ' (مفلتر من ' + num(srcTotal) + ')' : '');
 
     if (!rows.length) {
       wrap.innerHTML = '<div class="empty">مفيش نتائج مطابقة.<br>جرّب تمسح الفلاتر أو تكتب جزء من الكود.</div>';
@@ -452,7 +473,7 @@
         ? '<span class="chip c-flag">' + num(fl.length) + ' ملاحظة</span>'
         : '<span class="chip c-ok">سليم</span>';
       if (fl.length && d._reviewed) badge = '<span class="chip c-ok">تمت مراجعته</span>';
-      return '<a class="row" href="#/device/' + encodeURIComponent(d.asset_code) + '">' +
+      return '<a class="row' + (d.archived ? ' is-archived' : '') + '" href="#/device/' + encodeURIComponent(d.asset_code) + '">' +
         '<div class="row-top">' +
           '<div>' +
             '<div class="row-name" dir="auto">' + esc(d.name || '(بدون اسم)') + '</div>' +
@@ -464,7 +485,7 @@
           '<span class="chip c-type">' + esc(typeAr(d)) + '</span>' +
           '<span class="dot"></span><span>' + esc(locText(d)) + '</span>' +
           (d.serial ? '<span class="dot"></span><span class="row-code">SN ' + esc(d.serial) + '</span>' : '') +
-          '<span class="dot"></span>' + badge +
+          '<span class="dot"></span>' + (d.archived ? '<span class="chip c-missing">مؤرشف</span>' : badge) +
         '</div>' +
       '</a>';
     }).join('');
@@ -548,6 +569,13 @@
     }
 
     view.innerHTML =
+      (d.archived ? '<div class="card" style="background:var(--gray-bg);border-color:#d8dcda">' +
+        '<div class="card-h" style="margin:0"><h2 style="color:var(--gray)">🗄 الجهاز ده مؤرشف</h2></div>' +
+        '<p style="font-size:13px;color:var(--muted);margin-top:4px">مش داخل في أي عدد ولا في اللوحة ولا في القائمة الافتراضية. ' +
+        'بياناته لسه محفوظة على فايربيز، وينفع يترجع في أي وقت.' +
+        (d.archived_at ? ' <span dir="ltr">(' + esc(String(d.archived_at).slice(0, 10)) + ')</span>' : '') + '</p>' +
+        '<div class="detail-actions" style="margin-top:10px"><button class="btn" id="btn-restore">استرجاع الجهاز</button></div>' +
+      '</div>' : '') +
       '<div class="card">' +
         '<div class="detail-head">' +
           '<div class="qr-box" aria-label="كود QR للجهاز">' + qrSvg(d.asset_code, 4) + '</div>' +
@@ -565,6 +593,12 @@
           '<a class="btn" href="#/edit/' + encodeURIComponent(d.asset_code) + '">✎ تعديل البيانات</a>' +
           '<a class="btn btn-2" href="#/label/' + encodeURIComponent(d.asset_code) + '">🖨 ملصق الجهاز</a>' +
           '<button class="btn btn-3" id="btn-copy">نسخ الكود</button>' +
+        '</div>' +
+        '<div class="detail-actions no-print" style="margin-top:8px">' +
+          (d.archived
+            ? '<button class="btn btn-3" id="btn-restore2">↩ استرجاع</button>'
+            : '<button class="btn btn-3" id="btn-archive">🗄 أرشفة</button>') +
+          '<button class="btn btn-danger" id="btn-delete">حذف نهائي</button>' +
         '</div>' +
       '</div>' +
 
@@ -611,6 +645,51 @@
       } else {
         toast('الكود: ' + text);
       }
+    });
+
+    function afterChange(msg, goBack) {
+      return Store.loadAll().then(function (rows) {
+        S.devices = rows; indexRows();
+        toast(msg);
+        if (goBack) {
+          if (S.archivedView) { location.hash = '#/devices'; } else { location.hash = '#/'; }
+        } else {
+          renderDetail(d.asset_code);
+        }
+      }).catch(function (e) { toast('مشكلة: ' + e.message); });
+    }
+
+    var archBtn = document.getElementById('btn-archive');
+    if (archBtn) archBtn.addEventListener('click', function () {
+      if (!confirm('أرشفة ' + d.asset_code + '؟\nهيطلع من الأعداد والقوايم، وبياناته تفضل محفوظة وينفع يترجع.')) return;
+      archBtn.disabled = true;
+      Store.archive(d.asset_code).then(function () { return afterChange('تمت الأرشفة. البيانات لسه محفوظة.', true); });
+    });
+
+    ['btn-restore', 'btn-restore2'].forEach(function (id) {
+      var b = document.getElementById(id);
+      if (b) b.addEventListener('click', function () {
+        b.disabled = true;
+        Store.restore(d.asset_code).then(function () { return afterChange('تم الاسترجاع. الجهاز رجع للأعداد.'); });
+      });
+    });
+
+    var delBtn = document.getElementById('btn-delete');
+    if (delBtn) delBtn.addEventListener('click', function () {
+      if (!confirm('حذف نهائي: ' + d.asset_code + '\n\nهيتشال من فايربيز خالص ومش هينفع يترجع. الأرشفة أأمن لو مش متأكد.')) return;
+      var typed = prompt('للتأكيد، اكتب كود الأصل زي ما هو:\n' + d.asset_code);
+      if (!typed || typed.trim() !== d.asset_code) {
+        if (typed !== null) toast('الكود مش مطابق. مفيش حاجة اتحذفت.');
+        return;
+      }
+      delBtn.disabled = true;
+      Store.remove(d.asset_code).then(function () {
+        return Store.loadAll();
+      }).then(function (rows) {
+        S.devices = rows; indexRows();
+        toast('تم الحذف النهائي.');
+        location.hash = '#/devices';
+      }).catch(function (e) { delBtn.disabled = false; toast('فشل الحذف: ' + e.message); });
     });
 
     var resetBtn = document.getElementById('btn-reset');
@@ -711,7 +790,7 @@
   var reviewFilter = '';
 
   function renderReview() {
-    var rows = S.devices;
+    var rows = activeRows();
     var byFlag = { storeroom: [], not_working: [], no_serial: [], duplicate_serial: [] };
     var flagged = [];
     rows.forEach(function (d) {
@@ -872,7 +951,8 @@
         '</p>' +
         '<table class="fields" style="margin-top:10px">' +
           '<tr><th>أصناف على فايربيز</th><td>' + num(st.docs) + '</td></tr>' +
-          '<tr><th>أصناف ظاهرة في التطبيق</th><td>' + num(S.devices.length) + '</td></tr>' +
+          '<tr><th>أصناف نشطة</th><td>' + num(activeRows().length) + '</td></tr>' +
+          '<tr><th>مؤرشفة</th><td>' + num(archivedRows().length) + '</td></tr>' +
         '</table>' +
         (st.error ? '<p class="note" style="margin-top:10px">آخر خطأ: ' + esc(st.error) + '</p>' : '') +
       '</div>' +
@@ -1052,8 +1132,14 @@
     var parts = hash.split('/').filter(Boolean);
     var seg = parts[0] || '';
 
-    if (seg === 'devices') {
+    if (seg === 'archived') {
+      setTab('archived');
+      S.archivedView = true;
+      readQS(qs);
+      renderDevices();
+    } else if (seg === 'devices') {
       setTab('devices');
+      S.archivedView = false;
       readQS(qs);
       renderDevices();
     } else if (seg === 'device' && parts[1]) {
