@@ -304,7 +304,8 @@
         '<div class="card-h"><h2>ابدأ من هنا</h2><span class="hint">' + num(rows.length) + ' جهاز نشط' +
           (archCount ? ' · ' + num(archCount) + ' مؤرشف' : '') + '</span></div>' +
         '<div class="detail-actions" style="margin-top:0">' +
-          '<a class="btn" href="#/devices?state=not_working">أجهزة «لا يعمل» (' + num(tot.not_working) + ')</a>' +
+          '<a class="btn" href="#/add">＋ إضافة جهاز جديد</a>' +
+          '<a class="btn btn-2" href="#/devices?state=not_working">أجهزة «لا يعمل» (' + num(tot.not_working) + ')</a>' +
           '<a class="btn btn-2" href="#/review">قائمة المراجعة (' + num(flagged) + ')</a>' +
           '<a class="btn btn-3" href="#/devices">كل الأجهزة</a>' +
           (archCount ? '<a class="btn btn-3" href="#/archived">المؤرشفة (' + num(archCount) + ')</a>' : '') +
@@ -399,7 +400,10 @@
       '</div>' +
       '<div class="result-line">' +
         '<span id="count-line"></span>' +
-        '<button class="btn btn-3 btn-sm" id="btn-csv">⬇ تصدير CSV</button>' +
+        '<span style="display:flex;gap:6px">' +
+          '<a class="btn btn-3 btn-sm" href="#/add">＋ إضافة</a>' +
+          '<button class="btn btn-3 btn-sm" id="btn-csv">⬇ CSV</button>' +
+        '</span>' +
       '</div>' +
       '<div id="list-wrap" class="list"></div>';
 
@@ -1108,6 +1112,247 @@
   }
 
   /* ==========================================================================
+     إضافة جهاز جديد
+     ========================================================================== */
+  function typeCatalog() {
+    var seen = {};
+    S.devices.forEach(function (d) {
+      if (d.type && !seen[d.type]) {
+        seen[d.type] = { type: d.type, ar: d.type_ar || d.type, raw: d.type_raw || d.type };
+      }
+    });
+    return Object.keys(seen).map(function (k) { return seen[k]; })
+      .sort(function (a, b) { return sortAlpha(a.ar, b.ar); });
+  }
+
+  function findByCode(code) {
+    var c = String(code).trim().toLowerCase();
+    for (var i = 0; i < S.devices.length; i++) {
+      if (String(S.devices[i].asset_code || '').trim().toLowerCase() === c) return S.devices[i];
+    }
+    return null;
+  }
+
+  function findBySerial(serial) {
+    var v = String(serial).trim().toLowerCase();
+    if (!v) return null;
+    for (var i = 0; i < S.devices.length; i++) {
+      if (String(S.devices[i].serial || '').trim().toLowerCase() === v) return S.devices[i];
+    }
+    return null;
+  }
+
+  function renderAdd() {
+    var cats = typeCatalog();
+    var sample = S.devices[0] || {};
+    var siteName = sample.site || '';
+    var siteCode = sample.site_code || '';
+
+    view.innerHTML =
+      '<div class="card">' +
+        '<div class="card-h"><h2>إضافة جهاز جديد</h2><span class="hint">الحقول المعلّمة بـ * مطلوبة</span></div>' +
+        '<p class="hint" style="font-size:12.5px;color:var(--muted);margin-bottom:12px">' +
+          'الجهاز الجديد بيتحفظ على فايربيز كجهاز نشط وبيظهر على طول في الأعداد والقوايم. ' +
+          'كود الأصل والسيريال لازم يكونوا مش مستخدمين قبل كده.' +
+        '</p>' +
+        '<form class="form" id="add-form" novalidate>' +
+
+          '<div class="field"><label for="a-code">كود الأصل *</label>' +
+            '<input id="a-code" name="asset_code" dir="ltr" autocomplete="off" placeholder="زي ما هو مكتوب على الأصل">' +
+            '<div class="err" id="err-asset_code"></div>' +
+          '</div>' +
+
+          '<div class="field"><label for="a-name">اسم الجهاز *</label>' +
+            '<input id="a-name" name="name" autocomplete="off" placeholder="مثال: Printer HP LaserJet M404">' +
+            '<div class="err" id="err-name"></div>' +
+          '</div>' +
+
+          '<div class="field"><label for="a-type">النوع *</label>' +
+            '<select id="a-type" name="type">' +
+              '<option value="">اختر النوع…</option>' +
+              cats.map(function (c) {
+                return '<option value="' + esc(c.type) + '">' + esc(c.ar) + (c.raw && c.raw !== c.ar ? ' (' + esc(c.raw) + ')' : '') + '</option>';
+              }).join('') +
+            '</select>' +
+            '<div class="err" id="err-type"></div>' +
+          '</div>' +
+
+          '<div class="field"><label for="a-serial">السيريال</label>' +
+            '<input id="a-serial" name="serial" dir="ltr" autocomplete="off" placeholder="اقرأه من ملصق الجهاز">' +
+            '<span class="help">لو مفيش سيريال على الجهاز سيبه فاضي — ما تكتبش فيه كلمة زي PC.</span>' +
+            '<div class="err" id="err-serial"></div>' +
+          '</div>' +
+
+          '<div class="two">' +
+            '<div class="field"><label for="a-block">البلوك</label>' +
+              '<input id="a-block" name="block" autocomplete="off" placeholder="Block A">' +
+            '</div>' +
+            '<div class="field"><label for="a-floor">الدور</label>' +
+              '<input id="a-floor" name="floor" autocomplete="off" placeholder="Ground Floor">' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="field"><label for="a-area">القسم / المكان</label>' +
+            '<input id="a-area" name="area" autocomplete="off" placeholder="مثال: كونتر الاستقبال">' +
+          '</div>' +
+
+          '<div class="two">' +
+            '<div class="field"><label for="a-room">رقم الغرفة</label>' +
+              '<input id="a-room" name="room" autocomplete="off" inputmode="numeric">' +
+            '</div>' +
+            '<div class="field"><label for="a-quantity">الكمية</label>' +
+              '<input id="a-quantity" name="quantity" type="number" min="1" step="1" value="1" inputmode="numeric">' +
+              '<div class="err" id="err-quantity"></div>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="two">' +
+            '<div class="field"><label for="a-unit_cost">سعر الوحدة (ج.م)</label>' +
+              '<input id="a-unit_cost" name="unit_cost" type="number" min="0" step="0.01" inputmode="decimal">' +
+              '<div class="err" id="err-unit_cost"></div>' +
+            '</div>' +
+            '<div class="field"><label for="a-acquisition_date">تاريخ الشراء</label>' +
+              '<input id="a-acquisition_date" name="acquisition_date" type="date" dir="ltr">' +
+              '<div class="err" id="err-acquisition_date"></div>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="field"><label for="a-state">الحالة</label>' +
+            '<select id="a-state" name="state">' +
+              '<option value="unverified">لم يُتحقق</option>' +
+              '<option value="working">يعمل</option>' +
+              '<option value="not_working">لا يعمل</option>' +
+              '<option value="missing">مفقود</option>' +
+            '</select>' +
+          '</div>' +
+
+          '<div class="field"><label for="a-notes">ملاحظات</label>' +
+            '<textarea id="a-notes" name="notes" placeholder="أي حاجة تخص الجهاز"></textarea>' +
+          '</div>' +
+
+          '<div class="save-bar">' +
+            '<button type="submit" class="btn btn-block" id="add-save">حفظ الجهاز</button>' +
+          '</div>' +
+        '</form>' +
+      '</div>';
+
+    var form = document.getElementById('add-form');
+    var saveBtn = document.getElementById('add-save');
+
+    function setErr(name, msg) {
+      var el = document.getElementById('err-' + name);
+      if (!el) return;
+      el.textContent = msg || '';
+      el.classList.toggle('show', !!msg);
+      var input = document.getElementById('a-' + name);
+      if (input) input.classList.toggle('bad', !!msg);
+    }
+
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      ['asset_code', 'name', 'type', 'serial', 'quantity', 'unit_cost', 'acquisition_date'].forEach(function (k) { setErr(k, ''); });
+
+      var fd = new FormData(form);
+      var code = String(fd.get('asset_code') || '').trim();
+      var name = String(fd.get('name') || '').trim();
+      var type = String(fd.get('type') || '').trim();
+      var serial = String(fd.get('serial') || '').trim();
+      var qtyRaw = String(fd.get('quantity') || '').trim();
+      var costRaw = String(fd.get('unit_cost') || '').trim();
+      var dateRaw = String(fd.get('acquisition_date') || '').trim();
+      var ok = true, firstBad = null;
+
+      if (!code) { setErr('asset_code', 'كود الأصل مطلوب.'); ok = false; firstBad = firstBad || 'a-code'; }
+      else if (/\s/.test(code)) { setErr('asset_code', 'الكود من غير مسافات.'); ok = false; firstBad = firstBad || 'a-code'; }
+      else {
+        var dup = findByCode(code);
+        if (dup) {
+          setErr('asset_code', 'الكود ده مستخدم بالفعل: ' + dup.asset_code + ' — ' + (dup.name || ''));
+          ok = false; firstBad = firstBad || 'a-code';
+        }
+      }
+
+      if (!name) { setErr('name', 'اسم الجهاز مطلوب.'); ok = false; firstBad = firstBad || 'a-name'; }
+      if (!type) { setErr('type', 'اختر نوع الجهاز.'); ok = false; firstBad = firstBad || 'a-type'; }
+
+      if (serial) {
+        var dups = findBySerial(serial);
+        if (dups) {
+          setErr('serial', 'السيريال ده مسجل على جهاز تاني: ' + dups.asset_code + ' — ' + (dups.name || ''));
+          ok = false; firstBad = firstBad || 'a-serial';
+        }
+      }
+
+      var qty = qtyRaw === '' ? 1 : Number(qtyRaw);
+      if (!isFinite(qty) || qty < 1 || Math.floor(qty) !== qty) {
+        setErr('quantity', 'الكمية لازم تكون رقم صحيح 1 أو أكتر.'); ok = false; firstBad = firstBad || 'a-quantity';
+      }
+
+      var cost = null;
+      if (costRaw !== '') {
+        cost = Number(costRaw);
+        if (!isFinite(cost) || cost < 0) { setErr('unit_cost', 'السعر لازم يكون رقم موجب.'); ok = false; }
+      }
+
+      if (dateRaw && !/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
+        setErr('acquisition_date', 'التاريخ لازم يكون بصيغة سنة-شهر-يوم.'); ok = false;
+      }
+
+      if (!ok) {
+        var el = firstBad && document.getElementById(firstBad);
+        if (el) { el.focus(); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+        return;
+      }
+
+      var t = null;
+      cats.forEach(function (c) { if (c.type === type) t = c; });
+      var area = String(fd.get('area') || '').trim();
+      var floor = String(fd.get('floor') || '').trim();
+      var block = String(fd.get('block') || '').trim();
+      var room = String(fd.get('room') || '').trim();
+
+      var device = {
+        asset_code: code,
+        name: name,
+        type: type,
+        type_ar: t ? t.ar : type,
+        type_raw: t ? t.raw : type,
+        site: siteName,
+        site_code: siteCode,
+        block: block,
+        floor: floor,
+        area: area,
+        room: room,
+        location_raw: [area, floor].filter(Boolean).join(' '),
+        quantity: qty,
+        serial: serial,
+        state: String(fd.get('state') || 'unverified'),
+        notes: String(fd.get('notes') || '').trim(),
+        unit_cost: cost,
+        acquisition_value: null,
+        acquisition_date: dateRaw || '',
+        accumulated_depreciation: null,
+        asset_status: '',
+        review_flags: serial ? '' : 'no_serial'
+      };
+
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'جارٍ الحفظ…';
+      Store.create(device).then(function () {
+        return Store.loadAll();
+      }).then(function (rows) {
+        S.devices = rows; indexRows();
+        toast('تمت إضافة الجهاز: ' + code);
+        location.hash = '#/device/' + encodeURIComponent(code);
+      }).catch(function (e) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'حفظ الجهاز';
+        setErr('asset_code', 'فشل الحفظ: ' + (e.message || e));
+      });
+    });
+  }
+
+  /* ==========================================================================
      التوجيه
      ========================================================================== */
   function indexRows() {
@@ -1151,6 +1396,9 @@
     } else if (seg === 'label' && parts[1]) {
       setTab('devices');
       renderLabel(decodeURIComponent(parts[1]));
+    } else if (seg === 'add') {
+      setTab('devices');
+      renderAdd();
     } else if (seg === 'review') {
       setTab('review');
       renderReview();

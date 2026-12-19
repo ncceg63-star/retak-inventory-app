@@ -275,3 +275,10 @@ body.auth-mode .topbar-actions{display:none}
 .tabbar a{padding:7px 2px 8px; font-size:11px}
 .row.is-archived{background:var(--gray-bg); border-color:#d8dcda}
 .row.is-archived .row-name{color:var(--gray)}
+
+/* ===== إضافة جهاز ===== */
+.field .err{display:none; color:var(--red); font-size:12.5px; font-weight:600; margin-top:2px}
+.field .err.show{display:block}
+.field input.bad, .field select.bad{border-color:#d08b83; background:#fdf6f5}
+.save-bar{position:sticky; bottom:64px; background:linear-gradient(to top, var(--bg) 55%, rgba(245,244,240,0)); padding:12px 0 6px; margin-top:4px; z-index:5}
+@media(min-width:760px){ .save-bar{bottom:0} }

@@ -21,6 +21,7 @@
   'use strict';
 
   var LS_KEY = 'retak_inventory_edits_v1';
+  var ADD_KEY = 'retak_inventory_added_v1';   // الأجهزة المضافة من التطبيق (وضع محلي بس)
   var EDITABLE = ['state', 'serial', 'block', 'floor', 'area', 'room', 'notes'];
   var SYSTEM = ['archived', 'archived_at'];   // بتتكتب من أزرار الأرشفة بس
   var MODE = (global.RETAK_MODE === 'firebase') ? 'firebase' : 'local';
@@ -36,6 +37,14 @@
 
   /* ---------- أدوات ---------- */
   function nowISO() { return new Date().toISOString(); }
+
+  function readAdded() {
+    try { return JSON.parse(global.localStorage.getItem(ADD_KEY) || '[]') || []; }
+    catch (e) { return []; }
+  }
+  function writeAdded(list) {
+    try { global.localStorage.setItem(ADD_KEY, JSON.stringify(list)); } catch (e) {}
+  }
 
   function readEdits() {
     try { return JSON.parse(global.localStorage.getItem(LS_KEY) || '{}') || {}; }
@@ -62,12 +71,12 @@
   /* البيانات المرفقة (data/devices.js) — في وضع فايربيز مش محتاجينها للعرض،
      بس محتاجينها مرة واحدة وقت الرفع. بتتحمّل عند الطلب. */
   function loadBundledData() {
-    if (global.RETAK_DEVICES) { base = global.RETAK_DEVICES; return Promise.resolve(base); }
+    if (global.RETAK_DEVICES) { base = global.RETAK_DEVICES.concat(readAdded()); return Promise.resolve(base); }
     return new Promise(function (resolve, reject) {
       var s = global.document.createElement('script');
       s.src = 'data/devices.js';
       s.onload = function () {
-        base = global.RETAK_DEVICES || [];
+        base = (global.RETAK_DEVICES || []).concat(readAdded());
         resolve(base);
       };
       s.onerror = function () {
@@ -257,6 +266,27 @@
       return Store.get(code);
     },
 
+    /* إضافة جهاز جديد: مستند كامل، مش تعديل على مستند موجود */
+    create: function (device) {
+      if (MODE === 'firebase') {
+        return sdk().then(function (api) {
+          var fsMod = api.fsMod;
+          var ref = fsMod.doc(api.db, global.RETAK_FIRESTORE_COLLECTION || 'devices', device.asset_code);
+          return fsMod.setDoc(ref, device);
+        }).then(function () {
+          docs[device.asset_code] = device;
+          buildFromFirestore();
+          return Store.get(device.asset_code);
+        });
+      }
+      var added = readAdded();
+      added.push(device);
+      writeAdded(added);
+      base = (base || []).concat([device]);
+      buildFromLocal();
+      return Store.get(device.asset_code);
+    },
+
     /* أرشفة: المستند بيفضل في Firestore بكل بياناته، بس بيطلع من الأعداد والقوايم */
     archive: function (code) {
       return Store.save(code, { archived: true, archived_at: nowISO() });
@@ -297,6 +327,7 @@
       var edits = readEdits();
       delete edits[code];
       writeEdits(edits);
+      writeAdded(readAdded().filter(function (d) { return d.asset_code !== code; }));
       if (base) base = base.filter(function (d) { return d.asset_code !== code; });
       buildFromLocal();
       return Promise.resolve(true);
