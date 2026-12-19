@@ -111,7 +111,8 @@
       Object.keys(doc).forEach(function (k) { if (k !== 'id') out[k] = doc[k]; });
       out.asset_code = code;
       out.archived = !!doc.archived;
-      out._edited = true;
+      // "معدّل" بس لو حد عدّله من التطبيق فعلًا، مش لمجرد إنه على فايربيز
+      out._edited = !!doc._updated_at;
       out._updated_at = doc._updated_at || null;
       out._reviewed = !!doc._reviewed;
       rows.push(out);
