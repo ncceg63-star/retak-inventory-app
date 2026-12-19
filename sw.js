@@ -2,17 +2,18 @@
    Service Worker — بيخلي التطبيق يفتح من غير إنترنت بعد أول زيارة
    غيّر رقم الإصدار (CACHE) كل مرة تعدّل ملفات التطبيق عشان التحديث يوصل.
    ========================================================================== */
-const CACHE = 'retak-inventory-v7';
+const V = '8';
+const CACHE = 'retak-inventory-v' + V;
 
 const ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './assets/css/styles.css',
-  './assets/js/qrcode.js',
-  './assets/js/firebase-config.js',
-  './assets/js/store.js',
-  './assets/js/app.js',
+  './assets/css/styles.css?v=' + V,
+  './assets/js/qrcode.js?v=' + V,
+  './assets/js/firebase-config.js?v=' + V,
+  './assets/js/store.js?v=' + V,
+  './assets/js/app.js?v=' + V,
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/icons/icon-512-maskable.png',
