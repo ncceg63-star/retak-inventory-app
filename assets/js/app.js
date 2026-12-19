@@ -402,6 +402,7 @@
         '<span id="count-line"></span>' +
         '<span style="display:flex;gap:6px">' +
           '<a class="btn btn-3 btn-sm" href="#/add">＋ إضافة</a>' +
+          '<a class="btn btn-3 btn-sm" id="btn-print" href="#/print' + (filterQS() || '') + '">🖨 طباعة</a>' +
           '<button class="btn btn-3 btn-sm" id="btn-csv">⬇ CSV</button>' +
         '</span>' +
       '</div>' +
@@ -1353,6 +1354,194 @@
   }
 
   /* ==========================================================================
+     الطباعة: تقرير جدول أو ورقة ملصقات QR
+     ========================================================================== */
+  var PRINT = { reportRows: 20, labelCols: 3, labelRows: 7 };
+
+  function filtersText() {
+    var f = S.filters, parts = [];
+    if (f.q) parts.push('بحث: «' + f.q + '»');
+    if (f.type) {
+      var lbl = f.type;
+      S.devices.forEach(function (d) { if (d.type === f.type) lbl = typeAr(d); });
+      parts.push('النوع: ' + lbl);
+    }
+    if (f.state) parts.push('الحالة: ' + ((STATES[f.state] || {}).ar || f.state));
+    if (f.block) parts.push('البلوك: ' + (f.block === '__none__' ? 'بدون' : f.block));
+    if (f.floor) parts.push('الدور: ' + (f.floor === '__none__' ? 'بدون' : f.floor));
+    if (f.area) parts.push('الموقع: ' + (f.area === '__none__' ? 'بدون' : f.area));
+    if (f.review === 'yes') parts.push('عليها ملاحظات');
+    if (f.review === 'unchecked') parts.push('لم تُراجَع بعد');
+    if (f.review === 'no') parts.push('سليمة من الملاحظات');
+    if (S.archivedView) parts.push('المؤرشفة');
+    return parts.length ? parts.join(' · ') : 'كل الأجهزة النشطة';
+  }
+
+  function todayArabic() {
+    try {
+      return new Date().toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' });
+    } catch (e) { return new Date().toISOString().slice(0, 10); }
+  }
+
+  function printChooser(qs) {
+    var rows = filtered();
+    var base = '#/print?' + (qs ? qs + '&' : '');
+    view.innerHTML =
+      '<div class="card">' +
+        '<div class="card-h"><h2>طباعة</h2><span class="hint">' + num(rows.length) + ' جهاز</span></div>' +
+        '<p style="font-size:13.5px;color:var(--muted);margin-bottom:6px">' +
+          'الطباعة بتشتغل على <b>الأجهزة المفلترة دلوقتي</b> بس: ' + esc(filtersText()) + '.</p>' +
+        '<div class="print-choices">' +
+          '<a class="print-choice" href="' + base + 'mode=report">' +
+            '<span class="pc-ic">▤</span>' +
+            '<b>تقرير</b>' +
+            '<span>جدول بالكود والاسم والنوع والموقع والحالة والقيمة، بترويسة فيها اسم الفندق والفلاتر والعدد والتاريخ ورقم كل صفحة. A4 طولي.</span>' +
+          '</a>' +
+          '<a class="print-choice" href="' + base + 'mode=labels">' +
+            '<span class="pc-ic">▦</span>' +
+            '<b>ملصقات QR</b>' +
+            '<span>ورقة ملصقات، كل ملصق فيه الكود والـ QR والاسم والموقع، مع خطوط قص. 21 ملصق في صفحة A4.</span>' +
+          '</a>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderPrint(qs) {
+    var mode = 'report';
+    qs.split('&').forEach(function (kv) {
+      var p = kv.split('=');
+      if (decodeURIComponent(p[0]) === 'mode') mode = decodeURIComponent(p[1] || '');
+    });
+    if (mode !== 'labels') mode = 'report';
+
+    document.body.classList.add('print-mode');
+    var rows = filtered();
+    if (!rows.length) {
+      view.innerHTML = '<div class="card no-print"><h2>مفيش أجهزة مطابقة للطباعة</h2>' +
+        '<div class="detail-actions"><a class="btn btn-2" href="#/devices">رجوع للقائمة</a></div></div>';
+      return;
+    }
+
+    var back = '#/devices' + (qs ? '?' + qs.replace(/(^|&)mode=[^&]*/g, '').replace(/^&/, '') : '');
+    var head =
+      '<div class="print-toolbar no-print">' +
+        '<a class="btn btn-2 btn-sm" href="' + back + '">← رجوع</a>' +
+        '<span class="pt-title">' + (mode === 'report' ? 'تقرير' : 'ملصقات') + ' · ' + num(rows.length) + ' جهاز</span>' +
+        '<button class="btn btn-sm" id="btn-do-print">🖨 طباعة</button>' +
+      '</div>';
+
+    var REP_COLS = '<colgroup><col style="width:13%"><col style="width:27%"><col style="width:10%">' +
+      '<col style="width:9%"><col style="width:9%"><col style="width:14%"><col style="width:6%">' +
+      '<col style="width:6%"><col style="width:6%"></colgroup>';
+    var REP_HEAD = '<thead><tr>' +
+      '<th>كود الأصل</th><th>اسم الجهاز</th><th>النوع</th><th>البلوك</th><th>الدور</th>' +
+      '<th>القسم / المكان</th><th>الغرفة</th><th>الحالة</th><th>القيمة</th>' +
+      '</tr></thead>';
+
+    function repRow(d) {
+      return '<tr>' +
+        '<td class="c-code">' + esc(d.asset_code) + '</td>' +
+        '<td class="c-name" dir="auto">' + esc(d.name || '') + '</td>' +
+        '<td>' + esc(typeAr(d)) + '</td>' +
+        '<td>' + esc(d.block || '—') + '</td>' +
+        '<td>' + esc(d.floor || '—') + '</td>' +
+        '<td>' + esc(d.area || '—') + '</td>' +
+        '<td>' + esc(d.room || '—') + '</td>' +
+        '<td>' + esc((STATES[d.state] || {}).ar || d.state || '—') + '</td>' +
+        '<td class="c-val">' + (d.acquisition_value === null || d.acquisition_value === undefined || d.acquisition_value === '' ? '—' : num(Math.round(Number(d.acquisition_value)))) + '</td>' +
+        '</tr>';
+    }
+
+    function sheetHeadHtml(total) {
+      return '<header class="sheet-head">' +
+          '<div class="sh-right"><div class="sh-hotel">فندق ريتاك العريش</div>' +
+            '<div class="sh-sub">جرد أجهزة الـ IT — تقرير</div></div>' +
+          '<div class="sh-left"><div class="sh-date">' + esc(todayArabic()) + '</div>' +
+            '<div class="sh-sub">' + num(total) + ' جهاز</div></div>' +
+        '</header>' +
+        '<div class="sh-filters">' + esc(filtersText()) + '</div>';
+    }
+
+    // تقسيم صفوف التقرير على صفحات بحسب الارتفاع المقاس فعليًا
+    // (بدل رقم ثابت للصفوف) حتى لا يُقطع صف ولا تخرج صفحات زائدة.
+    function reportChunks(rows) {
+      var probe = document.createElement('div');
+      probe.className = 'sheet';
+      probe.style.cssText = 'position:absolute;inset-inline-start:-10000px;top:0;width:186mm;' +
+        'padding:0;min-height:0;box-shadow:none;visibility:hidden';
+      probe.innerHTML = sheetHeadHtml(rows.length) +
+        '<table class="rep">' + REP_COLS + REP_HEAD + '<tbody></tbody></table>' +
+        '<footer class="sheet-foot"><span>فندق ريتاك العريش · جرد الـ IT</span>' +
+          '<span>صفحة 1 من 1</span></footer>';
+      document.body.appendChild(probe);
+      var tb = probe.querySelector('tbody');
+      var contentPx = Math.floor(273 * 96 / 25.4);           // صندوق صفحة A4 بعد هوامش @page
+      var chromeH = probe.getBoundingClientRect().height - tb.getBoundingClientRect().height;
+      var budget = contentPx - chromeH - 8;                  // هامش أمان بسيط
+      var chunks = [], cur = [];
+      rows.forEach(function (d) {
+        tb.insertAdjacentHTML('beforeend', repRow(d));
+        if (cur.length && tb.getBoundingClientRect().height > budget) {
+          tb.removeChild(tb.lastElementChild);
+          chunks.push(cur);
+          cur = [d];
+          tb.innerHTML = repRow(d);
+        } else {
+          cur.push(d);
+        }
+      });
+      if (cur.length) chunks.push(cur);
+      probe.remove();
+      return chunks;
+    }
+
+    var body;
+    if (mode === 'report') {
+      var chunks = reportChunks(rows);
+      var pages = chunks.length;
+      body = '';
+      for (var pi = 0; pi < pages; pi++) {
+        body += '<section class="sheet">' + sheetHeadHtml(rows.length) +
+          '<table class="rep">' + REP_COLS + REP_HEAD +
+            '<tbody>' + chunks[pi].map(repRow).join('') + '</tbody></table>' +
+          '<footer class="sheet-foot">' +
+            '<span>فندق ريتاك العريش · جرد الـ IT</span>' +
+            '<span>صفحة ' + num(pi + 1) + ' من ' + num(pages) + '</span>' +
+          '</footer>' +
+        '</section>';
+      }
+    } else {
+      var perPage = PRINT.labelCols * PRINT.labelRows;
+      var lp = Math.ceil(rows.length / perPage);
+      body = '';
+      for (var li = 0; li < lp; li++) {
+        var chunk2 = rows.slice(li * perPage, (li + 1) * perPage);
+        body += '<section class="sheet labels-sheet">' +
+          '<div class="lbl-grid">' +
+            chunk2.map(function (d) {
+              return '<div class="label-cell">' +
+                '<div class="lbl-qr">' + qrSvg(d.asset_code, 4) + '</div>' +
+                '<div class="lbl-txt">' +
+                  '<div class="lbl-code" dir="ltr">' + esc(d.asset_code) + '</div>' +
+                  '<div class="lbl-name" dir="auto">' + esc(d.name || '') + '</div>' +
+                  '<div class="lbl-loc">' + esc([d.block, d.floor, d.area, d.room ? 'غرفة ' + d.room : ''].filter(Boolean).join(' · ') || 'بدون موقع') + '</div>' +
+                '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+          '<footer class="sheet-foot">' +
+            '<span>فندق ريتاك العريش · ملصقات أجهزة</span>' +
+            '<span>صفحة ' + num(li + 1) + ' من ' + num(lp) + '</span>' +
+          '</footer>' +
+        '</section>';
+      }
+    }
+
+    view.innerHTML = head + '<div class="print-area">' + body + '</div>';
+    document.getElementById('btn-do-print').addEventListener('click', function () { window.print(); });
+  }
+
+  /* ==========================================================================
      التوجيه
      ========================================================================== */
   function indexRows() {
@@ -1370,6 +1559,7 @@
     if (!S.ready) return;
     var t = document.getElementById('toast');
     if (t) t.classList.remove('show');
+    document.body.classList.remove('print-mode');
     var hash = location.hash.replace(/^#/, '') || '/';
     var qs = '';
     var qi = hash.indexOf('?');
@@ -1396,6 +1586,10 @@
     } else if (seg === 'label' && parts[1]) {
       setTab('devices');
       renderLabel(decodeURIComponent(parts[1]));
+    } else if (seg === 'print') {
+      setTab('devices');
+      readQS(qs);
+      if (/(^|&)mode=/.test(qs)) renderPrint(qs); else printChooser(qs);
     } else if (seg === 'add') {
       setTab('devices');
       renderAdd();
