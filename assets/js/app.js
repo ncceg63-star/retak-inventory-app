@@ -131,10 +131,18 @@
     ['q', 'type', 'block', 'floor', 'area', 'state', 'review', 'sort'].forEach(function (k) {
       if (f[k]) parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(f[k]));
     });
+    if (S.archivedView) parts.push('arch=1');
     return parts.length ? '?' + parts.join('&') : '';
   }
+  // رابط زر الطباعة لازم يفضل مطابق للفلاتر الحالية: الفلاتر بتتغيّر من غير
+  // ما شريط الفلاتر يتم بناؤه من جديد، فالرابط القديم كان بيطبع كل الأجهزة.
+  function syncPrintLink() {
+    var a = document.getElementById('btn-print');
+    if (a) a.setAttribute('href', '#/print' + (filterQS() || ''));
+  }
+
   function readQS(qs) {
-    var f = { q: '', type: '', block: '', floor: '', area: '', state: '', review: '', sort: 'code' };
+    var f = { q: '', type: '', block: '', floor: '', area: '', state: '', review: '', sort: 'code', arch: '' };
     if (qs) {
       qs.split('&').forEach(function (pair) {
         var kv = pair.split('=');
@@ -416,6 +424,7 @@
       timer = setTimeout(function () {
         S.filters.q = qEl.value;
         S.shown = 60;
+        syncPrintLink();
         renderListInto();
       }, 160);
     });
@@ -425,6 +434,7 @@
       el.addEventListener('change', function () {
         S.filters[k] = el.value;
         S.shown = 60;
+        syncPrintLink();
         renderListInto();
       });
     });
@@ -432,6 +442,7 @@
       b.addEventListener('click', function () {
         S.filters.review = b.getAttribute('data-review');
         S.shown = 60;
+        syncPrintLink();
         Array.prototype.forEach.call(document.querySelectorAll('[data-review]'), function (x) {
           x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
         });
@@ -450,6 +461,8 @@
       S.shown = 60;
       renderDevices();
     });
+    var printBtn = document.getElementById('btn-print');
+    if (printBtn) printBtn.addEventListener('click', syncPrintLink);
     document.getElementById('btn-csv').addEventListener('click', exportCSV);
 
     renderListInto();
@@ -1587,8 +1600,9 @@
       setTab('devices');
       renderLabel(decodeURIComponent(parts[1]));
     } else if (seg === 'print') {
-      setTab('devices');
       readQS(qs);
+      S.archivedView = (S.filters.arch === '1');
+      setTab(S.archivedView ? 'archived' : 'devices');
       if (/(^|&)mode=/.test(qs)) renderPrint(qs); else printChooser(qs);
     } else if (seg === 'add') {
       setTab('devices');
@@ -1636,7 +1650,7 @@
     if (!b) return;
     var k = b.getAttribute('data-filter');
     var v = b.getAttribute('data-value');
-    var f = { q: '', type: '', block: '', floor: '', area: '', state: '', review: '', sort: 'code' };
+    var f = { q: '', type: '', block: '', floor: '', area: '', state: '', review: '', sort: 'code', arch: '' };
     if (k === 'type') f.type = v;
     if (k === 'block') f.block = (v === 'بدون بلوك' ? '' : v);
     if (k === 'floor') f.floor = (v === 'بدون دور' ? '' : v);
