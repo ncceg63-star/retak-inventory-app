@@ -46,7 +46,8 @@
     filters: { q: '', type: '', block: '', floor: '', area: '', state: '', review: '', sort: 'code' },
     shown: 60,
     ready: false,
-    archivedView: false
+    archivedView: false,
+    sel: { on: false, codes: {} }
   };
 
   /* الأجهزة النشطة = كل حاجة ما عدا المؤرشفة. كل الأعداد واللوحة بتتحسب من هنا. */
@@ -409,11 +410,13 @@
       '<div class="result-line">' +
         '<span id="count-line"></span>' +
         '<span style="display:flex;gap:6px">' +
+          '<button class="btn btn-3 btn-sm" id="btn-sel" aria-pressed="' + (S.sel.on ? 'true' : 'false') + '">☑ تحديد</button>' +
           '<a class="btn btn-3 btn-sm" href="#/add">＋ إضافة</a>' +
           '<a class="btn btn-3 btn-sm" id="btn-print" href="#/print' + (filterQS() || '') + '">🖨 طباعة</a>' +
           '<button class="btn btn-3 btn-sm" id="btn-csv">⬇ CSV</button>' +
         '</span>' +
       '</div>' +
+      '<div id="sel-bar" class="sel-bar" hidden></div>' +
       '<div id="list-wrap" class="list"></div>';
 
     /* ربط الأحداث */
@@ -463,9 +466,121 @@
     });
     var printBtn = document.getElementById('btn-print');
     if (printBtn) printBtn.addEventListener('click', syncPrintLink);
+    document.getElementById('btn-sel').addEventListener('click', function () {
+      S.sel.on = !S.sel.on;
+      if (!S.sel.on) S.sel.codes = {};
+      renderDevices();
+    });
     document.getElementById('btn-csv').addEventListener('click', exportCSV);
 
     renderListInto();
+  }
+
+  /* ==========================================================================
+     التحديد المتعدد + الإجراءات الجماعية (أرشفة / استرجاع / حذف نهائي)
+     ========================================================================== */
+  // سطر واحد بيحدد إذا كان الحذف النهائي مقصور على شاشة المؤرشفة (false = متاح في أي مكان)
+  var BULK_DELETE_ARCHIVED_ONLY = false;
+
+  function isSel(code) { return !!S.sel.codes[code]; }
+  function selCount() { return Object.keys(S.sel.codes).length; }
+
+  function setSel(code, on) {
+    if (on) S.sel.codes[code] = 1; else delete S.sel.codes[code];
+    Array.prototype.forEach.call(document.querySelectorAll('.row-sel'), function (row) {
+      if (row.getAttribute('data-code') !== code) return;
+      if (on) row.classList.add('is-checked'); else row.classList.remove('is-checked');
+      var cb = row.querySelector('.sel-check');
+      if (cb) cb.checked = !!on;
+    });
+    renderSelBar(filtered());
+  }
+
+  function renderSelBar(rows) {
+    var bar = document.getElementById('sel-bar');
+    if (!bar) return;
+    if (!S.sel.on) { bar.hidden = true; bar.innerHTML = ''; return; }
+    var allowed = {};
+    rows.forEach(function (d) { allowed[d.asset_code] = 1; });
+    Object.keys(S.sel.codes).forEach(function (c) { if (!allowed[c]) delete S.sel.codes[c]; });
+    var n = selCount(), all = rows.length;
+    var delOk = (!BULK_DELETE_ARCHIVED_ONLY || S.archivedView);
+    bar.hidden = false;
+    bar.innerHTML =
+      '<span class="sel-count">محدد: <b>' + num(n) + '</b></span>' +
+      '<span class="sel-actions">' +
+        '<button class="btn btn-2 btn-sm" id="sel-all"' + (all && n < all ? '' : ' disabled') + '>تحديد الكل في الفلتر (' + num(all) + ')</button>' +
+        '<button class="btn btn-2 btn-sm" id="sel-none"' + (n ? '' : ' disabled') + '>مسح التحديد</button>' +
+        (S.archivedView
+          ? '<button class="btn btn-sm" id="sel-restore"' + (n ? '' : ' disabled') + '>♻ استرجاع المحدد (' + num(n) + ')</button>'
+          : '<button class="btn btn-sm" id="sel-archive"' + (n ? '' : ' disabled') + '>🗄 أرشفة المحدد (' + num(n) + ')</button>') +
+        (delOk ? '<button class="btn btn-sm btn-danger" id="sel-delete"' + (n ? '' : ' disabled') + '>🗑 حذف نهائي (' + num(n) + ')</button>' : '') +
+        '<span class="sel-progress" id="sel-progress"></span>' +
+      '</span>';
+
+    var a = document.getElementById('sel-all');
+    if (a) a.addEventListener('click', function () {
+      rows.forEach(function (d) { S.sel.codes[d.asset_code] = 1; });
+      renderListInto();
+    });
+    var none = document.getElementById('sel-none');
+    if (none) none.addEventListener('click', function () { S.sel.codes = {}; renderListInto(); });
+    var arc = document.getElementById('sel-archive');
+    if (arc) arc.addEventListener('click', bulkArchive);
+    var res = document.getElementById('sel-restore');
+    if (res) res.addEventListener('click', bulkRestore);
+    var del = document.getElementById('sel-delete');
+    if (del) del.addEventListener('click', bulkDelete);
+  }
+
+  function runBulk(codes, fn, label) {
+    var total = codes.length, done = 0, ok = 0, failed = [], idx = 0;
+    var prog = document.getElementById('sel-progress');
+    function tick() { if (prog) prog.textContent = 'جارٍ ' + done + ' / ' + total; }
+    tick();
+    function chunk() {
+      if (idx >= total) {
+        return Store.loadAll().then(function (rows) {
+          S.devices = rows; indexRows();
+          S.sel.codes = {};
+          renderDevices();
+          toast(label + ': ' + ok + ' من ' + total + (failed.length ? ' · فشل ' + failed.length : ''));
+          if (failed.length) alert('الإجراء ما تمّش للأجهزة دي:\n' + failed.join('\n'));
+        });
+      }
+      var part = codes.slice(idx, idx + 8);
+      idx += 8;
+      return Promise.all(part.map(function (c) {
+        return fn(c).then(function () { ok++; }, function () { failed.push(c); })
+          .then(function () { done++; tick(); });
+      })).then(chunk);
+    }
+    return chunk();
+  }
+
+  function bulkArchive() {
+    var codes = Object.keys(S.sel.codes);
+    if (!codes.length) return;
+    if (!confirm('أرشفة ' + codes.length + ' جهاز؟\n\nهيطلعوا من الأعداد والقوايم، وبياناتهم تفضل محفوظة وينفع يترجعوا من «المؤرشفة».')) return;
+    runBulk(codes, function (c) { return Store.archive(c); }, 'اتأرشف');
+  }
+
+  function bulkRestore() {
+    var codes = Object.keys(S.sel.codes);
+    if (!codes.length) return;
+    if (!confirm('استرجاع ' + codes.length + ' جهاز من الأرشيف؟\n\nهيرجعوا للأعداد والقوايم.')) return;
+    runBulk(codes, function (c) { return Store.restore(c); }, 'اتسترجع');
+  }
+
+  function bulkDelete() {
+    var codes = Object.keys(S.sel.codes);
+    if (!codes.length) return;
+    if (BULK_DELETE_ARCHIVED_ONLY && !S.archivedView) { toast('الحذف النهائي متاح من شاشة المؤرشفة بس.'); return; }
+    if (!confirm('حذف نهائي: ' + codes.length + ' جهاز\n\nهيتشالوا من فايربيز خالص ومش هينفع يترجعوا. الأرشفة أأمن لو مش متأكد.')) return;
+    var typed = prompt('للتأكيد اكتب كلمة «حذف» عشان تمسح ' + codes.length + ' جهاز نهائي:');
+    if (typed === null) return;
+    if (typed.trim() !== 'حذف') { toast('كلمة التأكيد مش مطابقة. مفيش حاجة اتحذفت.'); return; }
+    runBulk(codes, function (c) { return Store.remove(c); }, 'اتحذف');
   }
 
   function renderListInto() {
@@ -482,6 +597,7 @@
 
     if (!rows.length) {
       wrap.innerHTML = '<div class="empty">مفيش نتائج مطابقة.<br>جرّب تمسح الفلاتر أو تكتب جزء من الكود.</div>';
+      renderSelBar(rows);
       return;
     }
 
@@ -491,6 +607,28 @@
         ? '<span class="chip c-flag">' + num(fl.length) + ' ملاحظة</span>'
         : '<span class="chip c-ok">سليم</span>';
       if (fl.length && d._reviewed) badge = '<span class="chip c-ok">تمت مراجعته</span>';
+      var meta =
+        '<div class="row-meta">' +
+          '<span class="chip c-type">' + esc(typeAr(d)) + '</span>' +
+          '<span class="dot"></span><span>' + esc(locText(d)) + '</span>' +
+          (d.serial ? '<span class="dot"></span><span class="row-code">SN ' + esc(d.serial) + '</span>' : '') +
+          '<span class="dot"></span>' + (d.archived ? '<span class="chip c-missing">مؤرشف</span>' : badge) +
+        '</div>';
+      if (S.sel.on) {
+        var on = !!S.sel.codes[d.asset_code];
+        return '<div class="row row-sel' + (on ? ' is-checked' : '') + (d.archived ? ' is-archived' : '') + '" data-code="' + esc(d.asset_code) + '">' +
+          '<div class="row-top">' +
+            '<div class="sel-left">' +
+              '<input type="checkbox" class="sel-check" data-code="' + esc(d.asset_code) + '"' + (on ? ' checked' : '') + ' aria-label="تحديد ' + esc(d.asset_code) + '">' +
+              '<div>' +
+                '<div class="row-name" dir="auto">' + esc(d.name || '(بدون اسم)') + '</div>' +
+                '<div class="row-code">' + esc(d.asset_code) + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div style="text-align:end;flex:0 0 auto">' + stateChip(d.state) + '</div>' +
+          '</div>' + meta +
+        '</div>';
+      }
       return '<a class="row' + (d.archived ? ' is-archived' : '') + '" href="#/device/' + encodeURIComponent(d.asset_code) + '">' +
         '<div class="row-top">' +
           '<div>' +
@@ -498,13 +636,7 @@
             '<div class="row-code">' + esc(d.asset_code) + '</div>' +
           '</div>' +
           '<div style="text-align:end;flex:0 0 auto">' + stateChip(d.state) + '</div>' +
-        '</div>' +
-        '<div class="row-meta">' +
-          '<span class="chip c-type">' + esc(typeAr(d)) + '</span>' +
-          '<span class="dot"></span><span>' + esc(locText(d)) + '</span>' +
-          (d.serial ? '<span class="dot"></span><span class="row-code">SN ' + esc(d.serial) + '</span>' : '') +
-          '<span class="dot"></span>' + (d.archived ? '<span class="chip c-missing">مؤرشف</span>' : badge) +
-        '</div>' +
+        '</div>' + meta +
       '</a>';
     }).join('');
 
@@ -518,6 +650,20 @@
       S.shown += 80;
       renderListInto();
     });
+    if (S.sel.on) {
+      Array.prototype.forEach.call(wrap.querySelectorAll('.row-sel'), function (row) {
+        row.addEventListener('click', function (ev) {
+          if (ev.target && ev.target.tagName === 'INPUT') return;
+          ev.preventDefault();
+          var c = row.getAttribute('data-code');
+          setSel(c, !isSel(c));
+        });
+      });
+      Array.prototype.forEach.call(wrap.querySelectorAll('.sel-check'), function (cb) {
+        cb.addEventListener('change', function () { setSel(cb.getAttribute('data-code'), cb.checked); });
+      });
+    }
+    renderSelBar(rows);
   }
 
   /* ---------- تصدير CSV ---------- */

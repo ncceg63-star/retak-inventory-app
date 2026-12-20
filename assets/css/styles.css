@@ -191,6 +191,18 @@ select{width:100%; padding:10px 10px; border:1px solid var(--line-2); border-rad
   .label-sheet{border:0; padding:0}
 }
 
+
+/* ===== التحديد المتعدد ===== */
+.sel-bar{display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:#fff; border:1px solid var(--line-2);
+  border-radius:12px; padding:8px 10px; margin:8px 0}
+.sel-count{font-size:13px; font-weight:700}
+.sel-actions{display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-inline-start:auto}
+.sel-progress{font-size:12.5px; color:var(--muted)}
+.row-sel{cursor:pointer}
+.row-sel.is-checked{border-color:var(--brand); background:#f1f8f7; box-shadow:0 0 0 2px rgba(15,92,86,.12)}
+.sel-left{display:flex; gap:10px; align-items:flex-start; min-width:0}
+.sel-check{width:22px; height:22px; margin-top:2px; accent-color:var(--brand); flex:0 0 auto}
+
 /* ===== شاشات أكبر ===== */
 @media(min-width:760px){
   body{padding-bottom:24px}
