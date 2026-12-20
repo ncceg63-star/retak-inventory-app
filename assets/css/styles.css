@@ -44,6 +44,11 @@ button{font-family:inherit}
 main{max-width:var(--maxw); margin:0 auto; padding:14px 14px 24px}
 .loading{padding:40px; text-align:center; color:var(--muted)}
 
+/* ===== شريط حالة الاتصال (كاش بس / السيرفر وقع) ===== */
+.net-note{background:var(--amber-bg); color:var(--amber); border-bottom:1px solid #f0dfc0;
+  font-size:13px; line-height:1.5; padding:7px 14px; text-align:center}
+.net-note[hidden]{display:none}
+
 /* ===== الأزرار ===== */
 .btn{display:inline-flex; align-items:center; gap:6px; justify-content:center;
   background:var(--brand); color:#fff; border:0; border-radius:11px;

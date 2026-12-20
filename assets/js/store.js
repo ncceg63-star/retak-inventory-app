@@ -8,7 +8,8 @@
 
      Store.init()                 تجهيز الـ SDK
      Store.onAuth(cb)             متابعة حالة الدخول (بيتنادى أول مرة على طول)
-     Store.loadAll()              تحميل الأجهزة
+     Store.loadAll()              الأجهزة (من الكاش المحلي على طول، والسيرفر بيحدّث في الخلفية)
+     Store.onData(cb)             متابعة أي تغيير جاي من السيرفر أو من تاب تاني
      Store.get(code)              جهاز واحد
      Store.save(code, patch)      حفظ تعديل
      Store.reset(code)            إرجاع جهاز لبياناته الأصلية (محلي بس)
@@ -33,8 +34,13 @@
   var user = null;            // المستخدم الحالي
   var authCbs = [];
   var authReady = null;
-  var docs = {};              // مستندات Firestore
+  var docs = {};              // مستندات Firestore (آخر snapshot، من الكاش أو من السيرفر)
   var lastError = null;
+  var unsub = null;           // إلغاء مستمع الـ snapshot
+  var snapCbs = [];           // الواجهة بتسجل هنا عشان تعرف إن في تغيير
+  var waiters = [];           // اللي مستنيين أول snapshot
+  var listenerError = null;
+  var SNAP_LOG = [];          // آخر 20 snapshot للتشخيص: من الكاش ولا من السيرفر
 
   /* ---------- أدوات ---------- */
   function nowISO() { return new Date().toISOString(); }
@@ -143,8 +149,21 @@
       var appMod = mods[0], authMod = mods[1], fsMod = mods[2];
       var app = appMod.initializeApp(cfg);
       var auth = authMod.getAuth(app);
-      var db = fsMod.getFirestore(app);
-      fb = { app: app, auth: auth, db: db, authMod: authMod, fsMod: fsMod };
+      var db, persistent = false;
+      try {
+        // كاش محلي دائم (IndexedDB) ومشترك بين التابات: أول snapshot بييجي من
+        // الكاش على طول، والسيرفر بيبعت بس المستندات اللي اتغيرت.
+        db = fsMod.initializeFirestore(app, {
+          localCache: fsMod.persistentLocalCache({
+            tabManager: fsMod.persistentMultipleTabManager()
+          })
+        });
+        persistent = true;
+      } catch (e) {
+        // المتصفح رافض IndexedDB (وضع خاص مثلًا): نكمل بكاش في الذاكرة
+        db = fsMod.getFirestore(app);
+      }
+      fb = { app: app, auth: auth, db: db, authMod: authMod, fsMod: fsMod, persistent: persistent };
       return fb;
     });
   }
@@ -155,16 +174,85 @@
     });
   }
 
-  function loadDocs() {
+  /* ---------- مستمع الـ snapshot ----------
+     بدل ما نقرا الـ 816 مستند من السيرفر كل مرة، بنفتح مستمع واحد: أول snapshot
+     بييجي من الكاش المحلي فورًا، وبعدها السيرفر بيبعت بس اللي اتغير. */
+  function hasDocs() { return Object.keys(docs).length > 0; }
+
+  function recordSnap(info) {
+    var entry = {
+      at: nowISO(),
+      fromCache: !!info.fromCache,
+      docs: info.docs || 0,
+      changes: info.changes || 0,
+      error: info.error || null
+    };
+    SNAP_LOG.push(entry);
+    if (SNAP_LOG.length > 20) SNAP_LOG.shift();
+    Store.lastSnapshot = entry;
+    Store.snapshots = SNAP_LOG;
+    return entry;
+  }
+
+  function notifySnap(entry) {
+    waiters = waiters.filter(function (w) {
+      try { return !w(entry); } catch (e) { return false; }
+    });
+    snapCbs.forEach(function (cb) {
+      try { cb(entry); } catch (e) { /* ما نوقفش باقي المستمعين */ }
+    });
+  }
+
+  function startListener() {
+    if (unsub || !user) return Promise.resolve();
     return sdk().then(function (api) {
+      if (unsub || !user) return;
       var fsMod = api.fsMod;
       var col = fsMod.collection(api.db, global.RETAK_FIRESTORE_COLLECTION || 'devices');
-      // من السيرفر مباشرة: عشان الأعداد ما تعلقش على نسخة قديمة في الكاش بعد أرشفة أو استرجاع
-      return fsMod.getDocs(col, { source: 'server' });
-    }).then(function (snap) {
-      docs = {};
-      snap.forEach(function (d) { docs[d.id] = d.data(); });
-      return docs;
+      unsub = fsMod.onSnapshot(col, { includeMetadataChanges: true }, function (snap) {
+        docs = {};
+        snap.forEach(function (d) { docs[d.id] = d.data(); });
+        listenerError = null;
+        Store.listenerError = null;
+        buildFromFirestore();
+        notifySnap(recordSnap({
+          fromCache: snap.metadata.fromCache,
+          docs: snap.size,
+          changes: snap.docChanges().length
+        }));
+      }, function (err) {
+        // المستمع وقع (مفيش نت، أو صلاحية): نفضل على اللي في الكاش
+        listenerError = err;
+        Store.listenerError = (err && err.code ? err.code + ': ' : '') + ((err && err.message) || String(err));
+        Store.lastError = Store.listenerError;
+        notifySnap(recordSnap({ fromCache: true, docs: Object.keys(docs).length, error: Store.listenerError }));
+      });
+    });
+  }
+
+  /* بنستنى أول snapshot فيه داتا (أو جاي من السيرفر)، وبعد مهلة قصيرة نكمل
+     باللي عندنا عشان التطبيق ما يعلّقش لو الكاش فاضي والنت واقع. */
+  function waitFirstSnapshot(ms) {
+    if (hasDocs()) return Promise.resolve(Store.lastSnapshot || null);
+    return new Promise(function (resolve) {
+      var settled = false;
+      function finish(v) {
+        if (settled) return;
+        settled = true;
+        waiters = waiters.filter(function (x) { return x !== w; });
+        resolve(v);
+      }
+      function w(entry) {
+        if (settled) return true;
+        if (!entry) return false;
+        if (entry.error) { finish(entry); return true; }
+        // snapshot من الكاش وفاضي: نستنى اللي جاي من السيرفر
+        if (entry.fromCache && !entry.docs && global.navigator.onLine !== false) return false;
+        finish(entry);
+        return true;
+      }
+      waiters.push(w);
+      global.setTimeout(function () { finish(Store.lastSnapshot || null); }, ms || 6000);
     });
   }
 
@@ -174,6 +262,10 @@
     EDITABLE: EDITABLE,
     currentUser: null,
     lastError: null,
+    lastSnapshot: null,     // {fromCache, docs, error, at} لآخر snapshot
+    snapshots: SNAP_LOG,    // آخر 20 snapshot (تشخيص)
+    listenerError: null,
+    persistence: null,      // هل الكاش الدائم شغال
 
     init: function () {
       if (MODE !== 'firebase') {
@@ -215,10 +307,25 @@
     loadAll: function () {
       if (MODE !== 'firebase') return Promise.resolve(cache || []);
       if (!user) return Promise.resolve([]);
-      return loadDocs().then(buildFromFirestore).catch(function (e) {
-        Store.lastError = e.message;
+      return startListener().then(function () {
+        if (hasDocs()) return buildFromFirestore();
+        return waitFirstSnapshot().then(function (entry) {
+          if (hasDocs()) return buildFromFirestore();
+          if (entry && entry.error) {
+            Store.lastError = entry.error;
+            throw new Error(entry.error);
+          }
+          return buildFromFirestore();
+        });
+      }).catch(function (e) {
+        Store.lastError = e.message || String(e);
         throw e;
       });
+    },
+
+    onData: function (cb) {
+      snapCbs.push(cb);
+      if (MODE !== 'firebase' && cache) { try { cb({ local: true, docs: cache.length }); } catch (e) {} }
     },
 
     all: function () { return Store.loadAll(); },
@@ -369,7 +476,9 @@
       return sdk().then(function (api) {
         return api.authMod.signOut(api.auth);
       }).then(function () {
+        if (unsub) { try { unsub(); } catch (e) {} unsub = null; }
         user = null; Store.currentUser = null; docs = {}; cache = [];
+        listenerError = null; Store.listenerError = null; Store.lastSnapshot = null; SNAP_LOG.length = 0;
       });
     },
 
@@ -431,7 +540,8 @@
               });
             });
           }, Promise.resolve()).then(function () {
-            return loadDocs();
+            // المستمع هو اللي هيجيب الداتا بعد الرفع، مفيش قراءة كاملة زيادة
+            return startListener();
           }).then(function () {
             buildFromFirestore();
             return done;
@@ -446,7 +556,10 @@
         base: (base || []).length,
         docs: Object.keys(docs).length,
         email: user ? user.email : null,
-        error: Store.lastError
+        error: Store.lastError,
+        persistent: fb ? !!fb.persistent : null,
+        listening: !!unsub,
+        lastSnapshot: Store.lastSnapshot
       };
     }
   };

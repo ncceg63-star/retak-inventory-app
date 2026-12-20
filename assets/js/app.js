@@ -1965,7 +1965,7 @@
       setTab('home');
       renderDashboard();
     }
-    window.scrollTo(0, 0);
+    if (!S.quiet) window.scrollTo(0, 0);
   }
 
   /* أزرار لوحة المعلومات: النوع / البلوك / الدور */
@@ -2134,6 +2134,49 @@
      التشغيل
      ========================================================================== */
   var starting = false;
+  var dataSubscribed = false;
+
+  /* ---------- التحديث الحيّ ----------
+     الـ Store بيبعت snapshot من الكاش على طول، وبعدها أي تغيير من السيرفر أو من
+     تاب تاني بيوصل هنا، فبنحدّث البيانات ونعيد رسم الشاشة الحالية بهدوء. */
+  var refreshTimer = null;
+  function onStoreData(snap) {
+    updateNetNote();
+    if (!S.ready) return;
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(function () {
+      Store.loadAll().then(function (rows) {
+        S.devices = rows;
+        indexRows();
+        quietRefresh();
+      }).catch(function () { /* سيب اللي معروض زي ما هو */ });
+    }, 250);
+  }
+
+  function quietRefresh() {
+    var a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;   // مش بنقطع الكتابة
+    var h = location.hash.replace(/^#/, '');
+    if (/^\/(edit|add)\b/.test(h)) return;                          // فورم مفتوح: ما نلمسوش
+    S.quiet = true;
+    try { route(); } finally { S.quiet = false; }
+  }
+
+  /* شريط حالة الاتصال: بيظهر لما نكون على الكاش بس */
+  function updateNetNote() {
+    var el = document.getElementById('net-note');
+    if (!el) return;
+    var offline = (typeof navigator !== 'undefined' && navigator.onLine === false);
+    var msg = '';
+    if (Store.listenerError) {
+      msg = 'تعذّر تحديث البيانات من السيرفر — بتشوف آخر نسخة محفوظة على الجهاز.';
+    } else if (offline) {
+      msg = 'مفيش اتصال بالإنترنت — بتشوف النسخة المحفوظة على الجهاز، وأي تعديل هيتزامن لما الاتصال يرجع.';
+    }
+    if (msg) { el.textContent = msg; el.hidden = false; }
+    else { el.hidden = true; el.textContent = ''; }
+  }
+
   function startWithData() {
     if (starting) return Promise.resolve();
     starting = true;
@@ -2143,6 +2186,8 @@
       indexRows();
       S.ready = true;
       starting = false;
+      if (!dataSubscribed && Store.onData) { dataSubscribed = true; Store.onData(onStoreData); }
+      updateNetNote();
       if (!location.hash) location.hash = '#/';
       route();
     }).catch(function (e) {
@@ -2179,6 +2224,8 @@
   }
 
   window.addEventListener('hashchange', route);
+  window.addEventListener('online', function () { updateNetNote(); });
+  window.addEventListener('offline', function () { updateNetNote(); });
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
   } else {
