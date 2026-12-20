@@ -386,7 +386,7 @@
     },
 
     roleLabel: function (r) {
-      return ({ admin: 'مدير', editor: 'محرر', viewer: 'مشاهد' })[r || role] || 'بدون دور';
+      return ({ admin: 'مدير', editor: 'محرر', viewer: 'مشاهد' })[r || Store.role] || 'بدون دور';
     },
 
     reloadRole: function () { return loadRole(); },
