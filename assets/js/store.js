@@ -41,6 +41,8 @@
   var waiters = [];           // اللي مستنيين أول snapshot
   var listenerError = null;
   var SNAP_LOG = [];          // آخر 20 snapshot للتشخيص: من الكاش ولا من السيرفر
+  var role = null;            // دور المستخدم الحالي: admin | editor | viewer | null
+  var ROLE_KEY = 'retak_role_cache_v1';
 
   /* ---------- أدوات ---------- */
   function nowISO() { return new Date().toISOString(); }
@@ -168,6 +170,32 @@
     });
   }
 
+  /* ---------- الأدوار ----------
+     الدور بيتقري من users/{email} في Firestore. اللي ملهوش وثيقة = مفيش دور =
+     ما بيشوفش أي بيانات (والقواعد هي اللي بتفرض ده، مش التطبيق). */
+  function loadRole() {
+    if (MODE !== 'firebase') { role = 'admin'; Store.role = role; Store.roleLoaded = true; return Promise.resolve(role); }
+    if (!user || !user.email) { role = null; Store.role = null; Store.roleLoaded = true; return Promise.resolve(null); }
+    var email = String(user.email).toLowerCase();
+    return sdk().then(function (api) {
+      return api.fsMod.getDoc(api.fsMod.doc(api.db, 'users', email));
+    }).then(function (snap) {
+      role = snap.exists() ? (snap.data().role || null) : null;
+      Store.role = role;
+      Store.roleLoaded = true;
+      Store.roleError = null;
+      Store.roleSource = 'users';
+      try { global.localStorage.setItem(ROLE_KEY, JSON.stringify({ email: email, role: role })); } catch (e) {}
+      return role;
+    }).catch(function (e) {
+      role = null;
+      Store.role = null;
+      Store.roleLoaded = true;
+      Store.roleError = (e && e.code) ? String(e.code) : String((e && e.message) || e);
+      return null;
+    });
+  }
+
   function notifyAuth() {
     authCbs.forEach(function (cb) {
       try { cb(user); } catch (e) { /* ما نوقفش باقي المستمعين */ }
@@ -266,6 +294,10 @@
     snapshots: SNAP_LOG,    // آخر 20 snapshot (تشخيص)
     listenerError: null,
     persistence: null,      // هل الكاش الدائم شغال
+    role: null,             // admin | editor | viewer | null
+    roleLoaded: false,
+    roleError: null,
+    roleSource: null,       // users = من وثيقة الدور، legacy = توافق مع القواعد القديمة
 
     init: function () {
       if (MODE !== 'firebase') {
@@ -288,8 +320,11 @@
           api.authMod.onAuthStateChanged(api.auth, function (u) {
             user = u;
             Store.currentUser = u;
-            if (first) { first = false; authReady = null; resolve({ authenticated: !!u }); }
-            notifyAuth();
+            // الدور بيتقري قبل ما نوعد أي حاجة إنها جاهزة
+            loadRole().then(function () {
+              if (first) { first = false; authReady = null; resolve({ authenticated: !!u, role: role }); }
+              notifyAuth();
+            });
           });
         });
       }).catch(function (e) {
@@ -317,6 +352,17 @@
           }
           return buildFromFirestore();
         });
+      }).then(function (rows) {
+        /* توافق مع القواعد القديمة (قبل نشر قواعد الأدوار): القواعد القديمة بتمنع
+           قراءة users، فلو الأجهزة اتقريت ومفيش مستند دور نعتبره المستخدم الوحيد
+           المسموح = مدير. القواعد الجديدة بتمنع الأجهزة نفسها لغير الأعضاء،
+           فالحالة دي مش بتحصل معاها. */
+        if (!role && Store.roleError && /permission-denied/i.test(Store.roleError)) {
+          role = 'admin';
+          Store.role = 'admin';
+          Store.roleSource = 'legacy';
+        }
+        return rows;
       }).catch(function (e) {
         Store.lastError = e.message || String(e);
         throw e;
@@ -326,6 +372,59 @@
     onData: function (cb) {
       snapCbs.push(cb);
       if (MODE !== 'firebase' && cache) { try { cb({ local: true, docs: cache.length }); } catch (e) {} }
+    },
+
+    /* الصلاحيات في الواجهة. القواعد في السيرفر هي الحكم، دي بس عشان نخفي
+       الأزرار اللي مش هتشتغل ونقول للمستخدم ليه. */
+    can: function (what) {
+      if (MODE !== 'firebase') return true;
+      var r = Store.role;   // من Store مش من المتغير الداخلي، عشان يبقى قابل للاختبار
+      if (!r) return false;
+      if (what === 'read' || what === 'report') return true;
+      if (what === 'delete' || what === 'manage') return r === 'admin';
+      return r === 'admin' || r === 'editor';   // add / edit / archive / review
+    },
+
+    roleLabel: function (r) {
+      return ({ admin: 'مدير', editor: 'محرر', viewer: 'مشاهد' })[r || role] || 'بدون دور';
+    },
+
+    reloadRole: function () { return loadRole(); },
+
+    /* ---------- إدارة المستخدمين (مدير بس — والقواعد هي اللي بتفرضها) ---------- */
+    listUsers: function () {
+      if (MODE !== 'firebase') return Promise.reject(new Error('إدارة المستخدمين في وضع فايربيز بس.'));
+      return sdk().then(function (api) {
+        return api.fsMod.getDocs(api.fsMod.collection(api.db, 'users'));
+      }).then(function (snap) {
+        var out = [];
+        snap.forEach(function (d) {
+          var v = d.data() || {};
+          out.push({ email: v.email || d.id, id: d.id, role: v.role || '', updated_at: v.updated_at || null });
+        });
+        out.sort(function (a, b) { return String(a.email).localeCompare(String(b.email)); });
+        return out;
+      });
+    },
+
+    setUserRole: function (email, newRole) {
+      if (MODE !== 'firebase') return Promise.reject(new Error('إدارة المستخدمين في وضع فايربيز بس.'));
+      var key = String(email || '').trim().toLowerCase();
+      if (!key) return Promise.reject(new Error('اكتب البريد الإلكتروني.'));
+      if (['admin', 'editor', 'viewer'].indexOf(newRole) < 0) return Promise.reject(new Error('دور غير معروف.'));
+      return sdk().then(function (api) {
+        var fsMod = api.fsMod;
+        var ref = fsMod.doc(api.db, 'users', key);
+        return fsMod.setDoc(ref, { email: key, role: newRole, updated_at: nowISO() }, { merge: true });
+      }).then(function () { return { email: key, role: newRole }; });
+    },
+
+    removeUser: function (email) {
+      if (MODE !== 'firebase') return Promise.reject(new Error('إدارة المستخدمين في وضع فايربيز بس.'));
+      var key = String(email || '').trim().toLowerCase();
+      return sdk().then(function (api) {
+        return api.fsMod.deleteDoc(api.fsMod.doc(api.db, 'users', key));
+      }).then(function () { return true; });
     },
 
     all: function () { return Store.loadAll(); },
@@ -478,6 +577,7 @@
       }).then(function () {
         if (unsub) { try { unsub(); } catch (e) {} unsub = null; }
         user = null; Store.currentUser = null; docs = {}; cache = [];
+        role = null; Store.role = null; Store.roleSource = null;
         listenerError = null; Store.listenerError = null; Store.lastSnapshot = null; SNAP_LOG.length = 0;
       });
     },
@@ -559,6 +659,8 @@
         error: Store.lastError,
         persistent: fb ? !!fb.persistent : null,
         listening: !!unsub,
+        role: role,
+        roleSource: Store.roleSource,
         lastSnapshot: Store.lastSnapshot
       };
     }

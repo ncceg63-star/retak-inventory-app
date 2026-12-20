@@ -336,7 +336,7 @@
         '<div class="card-h"><h2>ابدأ من هنا</h2><span class="hint">' + num(rows.length) + ' جهاز نشط' +
           (archCount ? ' · ' + num(archCount) + ' مؤرشف' : '') + '</span></div>' +
         '<div class="detail-actions" style="margin-top:0">' +
-          '<a class="btn" href="#/add">＋ إضافة جهاز جديد</a>' +
+          (can('add') ? '<a class="btn" href="#/add">＋ إضافة جهاز جديد</a>' : '') +
           '<a class="btn btn-2" href="#/devices?state=not_working">أجهزة «لا يعمل» (' + num(tot.not_working) + ')</a>' +
           '<a class="btn btn-2" href="#/review">قائمة المراجعة (' + num(flagged) + ')</a>' +
           '<a class="btn btn-3" href="#/devices">كل الأجهزة</a>' +
@@ -466,8 +466,8 @@
       '<div class="result-line">' +
         '<span id="count-line"></span>' +
         '<span style="display:flex;gap:6px">' +
-          '<button class="btn btn-3 btn-sm" id="btn-sel" aria-pressed="' + (S.sel.on ? 'true' : 'false') + '">☑ تحديد</button>' +
-          '<a class="btn btn-3 btn-sm" href="#/add">＋ إضافة</a>' +
+          (can('edit') || can('delete') ? '<button class="btn btn-3 btn-sm" id="btn-sel" aria-pressed="' + (S.sel.on ? 'true' : 'false') + '">☑ تحديد</button>' : '') +
+          (can('add') ? '<a class="btn btn-3 btn-sm" href="#/add">＋ إضافة</a>' : '') +
           '<a class="btn btn-3 btn-sm" id="btn-print" href="#/print' + (filterQS() || '') + '">🖨 طباعة</a>' +
           '<button class="btn btn-3 btn-sm" id="btn-csv">⬇ CSV</button>' +
         '</span>' +
@@ -601,9 +601,9 @@
         '<button class="btn btn-2 btn-sm" id="sel-all"' + (all && n < all ? '' : ' disabled') + '>تحديد الكل في الفلتر (' + num(all) + ')</button>' +
         '<button class="btn btn-2 btn-sm" id="sel-none"' + (n ? '' : ' disabled') + '>مسح التحديد</button>' +
         (S.archivedView
-          ? '<button class="btn btn-sm" id="sel-restore"' + (n ? '' : ' disabled') + '>♻ استرجاع المحدد (' + num(n) + ')</button>'
-          : '<button class="btn btn-sm" id="sel-archive"' + (n ? '' : ' disabled') + '>🗄 أرشفة المحدد (' + num(n) + ')</button>') +
-        (delOk ? '<button class="btn btn-sm btn-danger" id="sel-delete"' + (n ? '' : ' disabled') + '>🗑 حذف نهائي (' + num(n) + ')</button>' : '') +
+          ? (can('edit') ? '<button class="btn btn-sm" id="sel-restore"' + (n ? '' : ' disabled') + '>♻ استرجاع المحدد (' + num(n) + ')</button>' : '')
+          : (can('edit') ? '<button class="btn btn-sm" id="sel-archive"' + (n ? '' : ' disabled') + '>🗄 أرشفة المحدد (' + num(n) + ')</button>' : '')) +
+        (delOk && can('delete') ? '<button class="btn btn-sm btn-danger" id="sel-delete"' + (n ? '' : ' disabled') + '>🗑 حذف نهائي (' + num(n) + ')</button>' : '') +
         '<span class="sel-progress" id="sel-progress"></span>' +
       '</span>';
 
@@ -648,6 +648,7 @@
   }
 
   function bulkArchive() {
+    if (!can('archive')) { toast(denyMsg('archive')); return; }
     var codes = Object.keys(S.sel.codes);
     if (!codes.length) return;
     if (!confirm('أرشفة ' + codes.length + ' جهاز؟\n\nهيطلعوا من الأعداد والقوايم، وبياناتهم تفضل محفوظة وينفع يترجعوا من «المؤرشفة».')) return;
@@ -655,6 +656,7 @@
   }
 
   function bulkRestore() {
+    if (!can('archive')) { toast(denyMsg('archive')); return; }
     var codes = Object.keys(S.sel.codes);
     if (!codes.length) return;
     if (!confirm('استرجاع ' + codes.length + ' جهاز من الأرشيف؟\n\nهيرجعوا للأعداد والقوايم.')) return;
@@ -662,6 +664,7 @@
   }
 
   function bulkDelete() {
+    if (!can('delete')) { toast(denyMsg('delete')); return; }
     var codes = Object.keys(S.sel.codes);
     if (!codes.length) return;
     if (BULK_DELETE_ARCHIVED_ONLY && !S.archivedView) { toast('الحذف النهائي متاح من شاشة المؤرشفة بس.'); return; }
@@ -843,16 +846,16 @@
           '</div>' +
         '</div>' +
         '<div class="detail-actions no-print">' +
-          '<a class="btn" href="#/edit/' + encodeURIComponent(d.asset_code) + '">✎ تعديل البيانات</a>' +
+          (can('edit') ? '<a class="btn" href="#/edit/' + encodeURIComponent(d.asset_code) + '">✎ تعديل البيانات</a>' : '') +
           '<a class="btn btn-2" href="#/label/' + encodeURIComponent(d.asset_code) + '">🖨 ملصق الجهاز</a>' +
           '<button class="btn btn-3" id="btn-copy">نسخ الكود</button>' +
         '</div>' +
-        '<div class="detail-actions no-print" style="margin-top:8px">' +
-          (d.archived
+        ((can('edit') || can('delete')) ? '<div class="detail-actions no-print" style="margin-top:8px">' +
+          (can('edit') ? (d.archived
             ? '<button class="btn btn-3" id="btn-restore2">↩ استرجاع</button>'
-            : '<button class="btn btn-3" id="btn-archive">🗄 أرشفة</button>') +
-          '<button class="btn btn-danger" id="btn-delete">حذف نهائي</button>' +
-        '</div>' +
+            : '<button class="btn btn-3" id="btn-archive">🗄 أرشفة</button>') : '') +
+          (can('delete') ? '<button class="btn btn-danger" id="btn-delete">حذف نهائي</button>' : '') +
+        '</div>' : '') +
       '</div>' +
 
       '<div class="card">' +
@@ -914,6 +917,7 @@
 
     var archBtn = document.getElementById('btn-archive');
     if (archBtn) archBtn.addEventListener('click', function () {
+      if (!can('archive')) { toast(denyMsg('archive')); return; }
       if (!confirm('أرشفة ' + d.asset_code + '؟\nهيطلع من الأعداد والقوايم، وبياناته تفضل محفوظة وينفع يترجع.')) return;
       archBtn.disabled = true;
       Store.archive(d.asset_code).then(function () { return afterChange('تمت الأرشفة. البيانات لسه محفوظة.', true); });
@@ -929,6 +933,7 @@
 
     var delBtn = document.getElementById('btn-delete');
     if (delBtn) delBtn.addEventListener('click', function () {
+      if (!can('delete')) { toast(denyMsg('delete')); return; }
       if (!confirm('حذف نهائي: ' + d.asset_code + '\n\nهيتشال من فايربيز خالص ومش هينفع يترجع. الأرشفة أأمن لو مش متأكد.')) return;
       var typed = prompt('للتأكيد، اكتب كود الأصل زي ما هو:\n' + d.asset_code);
       if (!typed || typed.trim() !== d.asset_code) {
@@ -996,6 +1001,7 @@
   }
 
   function renderEdit(code) {
+    if (!can('edit')) { denied('تعديل البيانات', 'edit'); return; }
     var d = S.byCode[code];
     if (!d) { view.innerHTML = '<div class="card"><p>مفيش جهاز بالكود ده.</p></div>'; return; }
 
@@ -1218,6 +1224,7 @@
 
     Array.prototype.forEach.call(document.querySelectorAll('[data-mark]'), function (b) {
       b.addEventListener('click', function () {
+        if (!can('review')) { toast(denyMsg('review')); return; }
         var code = b.getAttribute('data-mark');
         var cur = S.byCode[code];
         Store.save(code, { _reviewed: !cur._reviewed }).then(function () { return Store.all(); })
@@ -1278,6 +1285,135 @@
   /* ==========================================================================
      الإعدادات والنسخ الاحتياطي
      ========================================================================== */
+  /* ==========================================================================
+     المستخدمون والأدوار (مدير بس)
+     ========================================================================== */
+  var usersCache = null, usersErr = null;
+
+  function renderUsers() {
+    if (!can('manage')) { denied('المستخدمون', 'manage'); return; }
+    view.innerHTML = '<div class="card"><div class="card-h"><h2>المستخدمون</h2></div><p class="loading">جارٍ تحميل المستخدمين…</p></div>';
+    Store.listUsers().then(function (list) {
+      usersCache = list; usersErr = null; paintUsers();
+    }).catch(function (e) {
+      usersCache = []; usersErr = (e && (e.message || e.code)) || String(e); paintUsers();
+    });
+  }
+
+  function paintUsers() {
+    var me = (Store.currentUser && Store.currentUser.email ? Store.currentUser.email : '').toLowerCase();
+    var rows = (usersCache || []).map(function (u) {
+      var isMe = u.email.toLowerCase() === me;
+      return '<tr>' +
+        '<td dir="ltr" style="text-align:start">' + esc(u.email) + (isMe ? ' <span class="chip c-ok">أنت</span>' : '') + '</td>' +
+        '<td>' +
+          (isMe
+            ? '<span class="chip c-working">' + esc(Store.roleLabel(u.role)) + '</span>'
+            : '<select class="role-pick" data-email="' + esc(u.email) + '">' +
+                ['admin', 'editor', 'viewer'].map(function (r) {
+                  return '<option value="' + r + '"' + (u.role === r ? ' selected' : '') + '>' + esc(Store.roleLabel(r)) + '</option>';
+                }).join('') +
+              '</select>') +
+        '</td>' +
+        '<td>' + (isMe ? '<span class="hint">ما ينفعش تحذف نفسك</span>' : '<button class="btn btn-danger btn-sm role-del" data-email="' + esc(u.email) + '">حذف</button>') + '</td>' +
+      '</tr>';
+    }).join('');
+
+    view.innerHTML =
+      '<div class="card">' +
+        '<div class="card-h"><h2>المستخدمون والأدوار</h2><span class="hint">' + num((usersCache || []).length) + ' مستخدم</span></div>' +
+        '<p style="font-size:13.5px;color:var(--muted)">' +
+          'الدور بيتحدد هنا، والقواعد في Firestore هي اللي بتفرضه: المدير كل حاجة، ' +
+          'المحرر بيضيف ويعدل ويؤرشف (من غير حذف نهائي)، والمشاهد بيقرا ويطبع ويصدّر CSV بس.' +
+        '</p>' +
+        (usersErr ? '<p class="note" style="margin-top:10px">مشكلة في تحميل القائمة: ' + esc(usersErr) + '</p>' : '') +
+        '<table class="fields" style="margin-top:10px"><thead><tr><th>البريد</th><th>الدور</th><th></th></tr></thead>' +
+          '<tbody>' + (rows || '<tr><td colspan="3">مفيش مستخدمين.</td></tr>') + '</tbody></table>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-h"><h2>إضافة مستخدم</h2></div>' +
+        '<p style="font-size:13.5px;color:var(--muted)">' +
+          'اكتب بريد الشخص واختار دوره. لو الحساب نفسه لسه مش موجود، اعمله الأول من Firebase Console ' +
+          '(Authentication ← Users ← Add user) وبعدين ضيفه هنا.' +
+        '</p>' +
+        '<div class="detail-actions" style="align-items:flex-end;gap:8px;flex-wrap:wrap">' +
+          '<label style="flex:1 1 240px"><span class="hint">البريد الإلكتروني</span>' +
+            '<input id="nu-email" type="email" dir="ltr" placeholder="name@example.com" style="width:100%"></label>' +
+          '<label><span class="hint">الدور</span>' +
+            '<select id="nu-role">' +
+              '<option value="viewer">مشاهد</option>' +
+              '<option value="editor">محرر</option>' +
+              '<option value="admin">مدير</option>' +
+            '</select></label>' +
+          '<button class="btn" id="nu-add">إضافة</button>' +
+        '</div>' +
+        '<p class="hint" id="nu-msg" style="margin-top:8px"></p>' +
+      '</div>' +
+
+      '<div class="card" style="background:var(--blue-bg);border-color:#cfd9f7">' +
+        '<div class="card-h"><h2>مهم: إنشاء الحساب نفسه</h2></div>' +
+        '<p style="font-size:13.5px;color:#1a2c6b">' +
+          'الشاشة دي بتدّي <b>الصلاحية</b> بس. حساب الدخول نفسه (البريد وكلمة السر) بيتعمل من ' +
+          '<b>Firebase Console</b> ← Authentication ← Users ← Add user. التطبيق مش بيعمل حسابات ولا بيبعت دعوات. ' +
+          'لو ضفت بريد هنا من غير ما يكون له حساب، الدور بيستناه وبس — وأول ما يعمل حساب بالبريد ده ويدخل، هيشوف البيانات على طول.' +
+        '</p>' +
+        '<p style="font-size:12.5px;color:#1a2c6b;margin-top:8px" dir="ltr">' +
+          'console.firebase.google.com/project/retac-inventory/authentication/users' +
+        '</p>' +
+        '<div class="detail-actions"><a class="btn btn-2" href="#/settings">← رجوع للإعدادات</a></div>' +
+      '</div>';
+
+    var add = document.getElementById('nu-add');
+    if (add) add.addEventListener('click', function () {
+      var email = (document.getElementById('nu-email').value || '').trim().toLowerCase();
+      var role = document.getElementById('nu-role').value;
+      var msg = document.getElementById('nu-msg');
+      if (!email || email.indexOf('@') < 1) { msg.textContent = 'اكتب بريد إلكتروني صحيح.'; return; }
+      add.disabled = true; msg.textContent = 'جارٍ الحفظ…';
+      Store.setUserRole(email, role).then(function () {
+        return Store.listUsers();
+      }).then(function (list) {
+        usersCache = list; usersErr = null; paintUsers();
+        toast('تم: ' + email + ' بقى ' + Store.roleLabel(role));
+      }).catch(function (e) {
+        add.disabled = false;
+        msg.textContent = 'فشل: ' + ((e && (e.message || e.code)) || e);
+      });
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll('.role-pick'), function (sel) {
+      sel.addEventListener('change', function () {
+        var email = sel.getAttribute('data-email'), role = sel.value;
+        sel.disabled = true;
+        Store.setUserRole(email, role).then(function () {
+          return Store.listUsers();
+        }).then(function (list) {
+          usersCache = list; paintUsers();
+          toast(email + ' بقى ' + Store.roleLabel(role));
+        }).catch(function (e) {
+          sel.disabled = false;
+          toast('فشل تغيير الدور: ' + ((e && (e.message || e.code)) || e));
+        });
+      });
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll('.role-del'), function (b) {
+      b.addEventListener('click', function () {
+        var email = b.getAttribute('data-email');
+        if (!confirm('حذف دور ' + email + '؟\n\nهيفقد الوصول للبيانات على طول (الحساب نفسه بيفضل موجود في Firebase Console).')) return;
+        b.disabled = true;
+        Store.removeUser(email).then(function () { return Store.listUsers(); }).then(function (list) {
+          usersCache = list; paintUsers();
+          toast('تم حذف دور ' + email);
+        }).catch(function (e) {
+          b.disabled = false;
+          toast('فشل الحذف: ' + ((e && (e.message || e.code)) || e));
+        });
+      });
+    });
+  }
+
   function renderSettings() {
     var mode = Store.mode;
     var st = Store.stats();
@@ -1290,12 +1426,22 @@
         '<div class="card-h"><h2>الحساب</h2><span class="chip c-working">مسجل دخول</span></div>' +
         '<table class="fields">' +
           '<tr><th>البريد</th><td dir="ltr">' + esc(user ? user.email : '—') + '</td></tr>' +
+          '<tr><th>الدور</th><td>' + esc(Store.roleLabel ? Store.roleLabel() : '—') + '</td></tr>' +
           '<tr><th>آخر دخول</th><td dir="ltr">' + esc(user && user.metadata && user.metadata.lastSignInTime ? user.metadata.lastSignInTime : '—') + '</td></tr>' +
         '</table>' +
         '<div class="detail-actions"><button class="btn btn-2" id="btn-signout">تسجيل الخروج</button></div>' +
         '<p class="hint" style="font-size:12px;color:var(--muted);margin-top:8px">' +
           'البيانات محفوظة على Firestore ومتاحة للحسابات المسجلة بس. اللي معاه الرابط من غير حساب مش هيشوف حاجة.' +
         '</p>' +
+      '</div>') : '') +
+
+      (isFb && can('manage') ? (
+      '<div class="card">' +
+        '<div class="card-h"><h2>المستخدمون</h2><span class="hint">مدير بس</span></div>' +
+        '<p style="font-size:13.5px;color:var(--muted)">' +
+          'أضف مستخدمين وحدّد دور كل واحد: مدير، محرر، أو مشاهد. الصلاحيات مفروضة في قواعد Firestore.' +
+        '</p>' +
+        '<div class="detail-actions"><a class="btn" href="#/users">إدارة المستخدمين</a></div>' +
       '</div>') : '') +
 
       '<div class="card">' +
@@ -1496,6 +1642,7 @@
   }
 
   function renderAdd() {
+    if (!can('add')) { denied('إضافة جهاز', 'add'); return; }
     var cats = typeCatalog();
     var sample = S.devices[0] || {};
     var siteName = sample.site || '';
@@ -1961,6 +2108,9 @@
     } else if (seg === 'settings') {
       setTab('settings');
       renderSettings();
+    } else if (seg === 'users') {
+      setTab('settings');
+      renderUsers();
     } else {
       setTab('home');
       renderDashboard();
@@ -2177,11 +2327,61 @@
     else { el.hidden = true; el.textContent = ''; }
   }
 
+  /* ---------- الصلاحيات ----------
+     Store.can هي مصدر الحقيقة في الواجهة. القواعد في Firestore هي اللي بتفرض
+     الصلاحية فعليًا؛ هنا بس بنخفي الأزرار ونقول للمستخدم ليه. */
+  function can(what) { return Store.can ? Store.can(what) : true; }
+
+  function denyMsg(what) {
+    var r = Store.roleLabel ? Store.roleLabel() : '';
+    var map = {
+      add: 'إضافة جهاز', edit: 'تعديل البيانات', archive: 'الأرشفة أو الاسترجاع',
+      delete: 'الحذف النهائي', manage: 'إدارة المستخدمين', review: 'تعليم المراجعة'
+    };
+    var act = map[what] || 'الإجراء ده';
+    return 'دورك «' + r + '» مش مسموح له بـ' + act + '. كلّم المدير لو محتاج الصلاحية.';
+  }
+
+  function denied(title, what) {
+    view.innerHTML =
+      '<div class="card">' +
+        '<div class="card-h"><h2>' + esc(title) + '</h2><span class="chip c-flag">' + esc(Store.roleLabel ? Store.roleLabel() : '') + '</span></div>' +
+        '<p style="font-size:14px;color:var(--muted)">' + esc(denyMsg(what)) + '</p>' +
+        '<div class="detail-actions"><a class="btn btn-2" href="#/devices">← رجوع للأجهزة</a></div>' +
+      '</div>';
+  }
+
+  /* الحساب مسجل دخول بس مفيش له دور في users: ما بيشوفش أي بيانات. */
+  function renderNoRole(err) {
+    S.ready = false;
+    document.body.classList.remove('auth-mode');
+    var email = Store.currentUser && Store.currentUser.email ? Store.currentUser.email : '';
+    view.innerHTML =
+      '<div class="card" style="max-width:640px;margin:24px auto">' +
+        '<div class="card-h"><h2>الحساب ده لسه مفيش له صلاحية</h2><span class="chip c-flag">بدون دور</span></div>' +
+        '<p style="font-size:14px">' +
+          'سجلت دخول' + (email ? ' بحساب <b dir="ltr">' + esc(email) + '</b>' : '') +
+          '، بس الحساب ده مش مضاف في قائمة مستخدمي التطبيق، فمش بيقدر يشوف بيانات الأجهزة.' +
+        '</p>' +
+        '<p style="font-size:13.5px;color:var(--muted);margin-top:8px">' +
+          'اطلب من مدير النظام إنه يضيفك من شاشة «المستخدمون» بدور: مشاهد (قراءة وتقارير بس)، ' +
+          'أو محرر (إضافة وتعديل وأرشفة)، أو مدير (كل حاجة). بعد ما يضيفك، سجّل خروج وادخل تاني.' +
+        '</p>' +
+        (err && err.message ? '<p class="note" style="margin-top:10px;font-size:12px">' + esc(err.message) + '</p>' : '') +
+        '<div class="detail-actions"><button class="btn btn-2" id="btn-norole-out">تسجيل الخروج</button></div>' +
+      '</div>';
+    var out = document.getElementById('btn-norole-out');
+    if (out) out.addEventListener('click', function () {
+      Store.signOut().then(function () { location.reload(); });
+    });
+  }
+
   function startWithData() {
     if (starting) return Promise.resolve();
     starting = true;
     document.body.classList.remove('auth-mode');
     return Store.loadAll().then(function (rows) {
+      if (Store.mode === 'firebase' && !Store.role) { starting = false; renderNoRole(); return; }
       S.devices = rows;
       indexRows();
       S.ready = true;
@@ -2192,6 +2392,11 @@
       route();
     }).catch(function (e) {
       starting = false;
+      var msg = (e && (e.message || e.code)) || '';
+      if (Store.mode === 'firebase' && (!Store.role || /permission-denied|insufficient/i.test(msg))) {
+        renderNoRole(e);
+        return;
+      }
       renderFatal(e);
     });
   }
