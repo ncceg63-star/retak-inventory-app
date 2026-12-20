@@ -22,7 +22,8 @@
 
   var LS_KEY = 'retak_inventory_edits_v1';
   var ADD_KEY = 'retak_inventory_added_v1';   // الأجهزة المضافة من التطبيق (وضع محلي بس)
-  var EDITABLE = ['state', 'serial', 'block', 'floor', 'area', 'room', 'notes', 'type', 'type_ar', 'type_raw'];
+  var EDITABLE = ['state', 'serial', 'block', 'floor', 'area', 'room', 'notes', 'type', 'type_ar', 'type_raw',
+                  'location_raw', 'location_raw_original'];
   var SYSTEM = ['archived', 'archived_at'];   // بتتكتب من أزرار الأرشفة بس
   var MODE = (global.RETAK_MODE === 'firebase') ? 'firebase' : 'local';
 
@@ -286,6 +287,26 @@
       base = (base || []).concat([device]);
       buildFromLocal();
       return Store.get(device.asset_code);
+    },
+
+    /* حذف حقول معيّنة من المستند (مش كتابة قيمة فاضية) */
+    unset: function (code, keys) {
+      if (MODE === 'firebase') {
+        return sdk().then(function (api) {
+          var fsMod = api.fsMod;
+          var ref = fsMod.doc(api.db, global.RETAK_FIRESTORE_COLLECTION || 'devices', code);
+          var patch = {};
+          keys.forEach(function (k) { patch[k] = fsMod.deleteField(); });
+          return fsMod.updateDoc(ref, patch);
+        }).then(function () {
+          keys.forEach(function (k) { if (docs[code]) delete docs[code][k]; });
+          buildFromFirestore();
+          return Store.get(code);
+        });
+      }
+      keys.forEach(function (k) { if (docs[code]) delete docs[code][k]; });
+      buildFromFirestore();
+      return Promise.resolve(Store.get(code));
     },
 
     /* أرشفة: المستند بيفضل في Firestore بكل بياناته، بس بيطلع من الأعداد والقوايم */

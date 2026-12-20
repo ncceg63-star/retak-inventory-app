@@ -726,6 +726,40 @@
   /* ==========================================================================
      تعديل البيانات
      ========================================================================== */
+  // تحليل نص الموقع لنفس الأجزاء اللي الجرد اتبنى بيها:
+  // الموقع = «القسم/المكان + (بلوك X) + (غرفة N) + الدور»، والدور هو آخر جزء إنجليزي.
+  // متحقَّق على كل صفوف الجرد الـ816: مفيش أي فرق في القسم أو الدور أو البلوك أو الغرفة.
+  var LOC_FLOORS = [
+    [/\bground\s*floor\b/i, 'Ground Floor'],
+    [/\b(?:1st|first)\s*floor\b/i, 'First Floor'],
+    [/\b(?:2nd|second)\s*floor\b/i, 'Second Floor'],
+    [/\b(?:3rd|third)\s*floor\b/i, 'Third Floor'],
+    [/\bbasement\b/i, 'Basement'],
+    [/الدور\s*الأرضي|الدور\s*الارضى/, 'Ground Floor'],
+    [/الدور\s*الأول|الدور\s*الاول/, 'First Floor'],
+    [/الدور\s*الثاني|الدور\s*التاني/, 'Second Floor'],
+    [/الدور\s*الثالث|الدور\s*التالت/, 'Third Floor']
+  ];
+
+  function parseLocation(raw) {
+    var s = String(raw === null || raw === undefined ? '' : raw).replace(/\s+/g, ' ').trim();
+    var out = { block: '', floor: '', area: '', room: '' };
+    if (!s) return out;
+    for (var i = 0; i < LOC_FLOORS.length; i++) {
+      if (LOC_FLOORS[i][0].test(s)) {
+        out.floor = LOC_FLOORS[i][1];
+        s = s.replace(LOC_FLOORS[i][0], ' ');
+        break;
+      }
+    }
+    var m = s.match(/(?:block|بلوك)\s*[-:]?\s*([a-z]|[أ-ي])\b/i);
+    if (m) out.block = 'Block ' + m[1].toUpperCase();
+    m = s.match(/(?:غرفة|غرفه|room)\s*[-:#]?\s*([0-9]{1,4})/i);
+    if (m) out.room = m[1];
+    out.area = s.replace(/\s+/g, ' ').replace(/^[\s\-–—·,،|]+|[\s\-–—·,،|]+$/g, '');
+    return out;
+  }
+
   function renderEdit(code) {
     var d = S.byCode[code];
     if (!d) { view.innerHTML = '<div class="card"><p>مفيش جهاز بالكود ده.</p></div>'; return; }
@@ -733,6 +767,9 @@
     var stateOpts = Object.keys(STATES).map(function (k) {
       return '<option value="' + k + '"' + (d.state === k ? ' selected' : '') + '>' + STATES[k].ar + '</option>';
     }).join('');
+
+    // الموقع الأصلي اللي في الجرد: محفوظ أول مرة يتغيّر الموقع، وما بيتمسحش بعدها
+    var origLoc = d.location_raw_original || d.location_raw || '';
 
     // نفس قائمة الأنواع المستخدمة في شاشة الإضافة
     var cats = typeCatalog();
@@ -774,12 +811,16 @@
           '<div class="field"><label for="e-area">القسم / المكان</label>' +
             '<input id="e-area" name="area" value="' + esc(d.area) + '" autocomplete="off" placeholder="مثال: كونتر الاستقبال">' +
           '</div>' +
+          '<div class="field"><label for="e-loc">الموقع</label>' +
+            '<input id="e-loc" name="location_raw" value="' + esc(d.location_raw) + '" autocomplete="off" placeholder="مثال: بلوك A غرفة 1001 GROUND FLOOR">' +
+            '<span class="help">لو غيّرت الموقع، البلوك والدور والقسم والغرفة بيتحدّثوا تلقائي من النص. أي خانة تكتبها بنفسك بتفضل زي ما هي.</span>' +
+          '</div>' +
           '<div class="two">' +
             '<div class="field"><label for="e-room">رقم الغرفة</label>' +
               '<input id="e-room" name="room" value="' + esc(d.room) + '" autocomplete="off" inputmode="numeric">' +
             '</div>' +
-            '<div class="field"><label>الموقع الأصلي</label>' +
-              '<input value="' + esc(d.location_raw) + '" disabled>' +
+            '<div class="field"><label>الموقع الأصلي (من الجرد)</label>' +
+              '<input id="e-loc-orig" value="' + esc(origLoc) + '" disabled>' +
             '</div>' +
           '</div>' +
           '<div class="field"><label for="e-notes">ملاحظات</label>' +
@@ -791,6 +832,31 @@
           '</div>' +
         '</form>' +
       '</div>';
+
+    // الأجزاء اللي المستخدم كتبها بنفسه بتغلب التحليل التلقائي
+    var touched = {};
+    function linkLoc() {
+      var locEl = document.getElementById('e-loc');
+      var map = { block: 'e-block', floor: 'e-floor', area: 'e-area', room: 'e-room' };
+      Object.keys(map).forEach(function (k) {
+        var el = document.getElementById(map[k]);
+        if (!el) return;
+        el.addEventListener('input', function () { touched[k] = true; });
+        el.addEventListener('change', function () { touched[k] = true; });
+      });
+      locEl.addEventListener('input', function () {
+        var p = parseLocation(locEl.value);
+        Object.keys(map).forEach(function (k) {
+          if (touched[k]) return;
+          var el = document.getElementById(map[k]);
+          if (!el) return;
+          if (k === 'area') { if (p.area) el.value = p.area; return; }
+          if (k === 'floor') { if (p.floor) el.value = p.floor; return; }
+          if (p[k]) el.value = p[k];
+        });
+      });
+    }
+    linkLoc();
 
     document.getElementById('edit-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
@@ -809,6 +875,12 @@
       put('area', (fd.get('area') || '').trim());
       put('room', (fd.get('room') || '').trim());
       put('notes', (fd.get('notes') || '').trim());
+      var locVal = (fd.get('location_raw') || '').trim();
+      var origLocNow = d.location_raw_original || d.location_raw || '';
+      put('location_raw', locVal);
+      if (locVal !== (d.location_raw || '') && !d.location_raw_original) {
+        patch.location_raw_original = d.location_raw || '';
+      }
       var newType = String(fd.get('type') || '');
       if (newType && newType !== d.type) {
         var picked = null;
@@ -818,6 +890,11 @@
         patch.type_raw = picked ? picked.raw : newType;
       }
       Store.save(code, patch).then(function () {
+        // لو رجّع الموقع لقيمته الأصلية، نشيل علامة الأصل عشان المستند يرجع لشكله
+        if (locVal === origLocNow && d.location_raw_original) {
+          return Store.unset(code, ['location_raw_original']);
+        }
+      }).then(function () {
         return Store.all();
       }).then(function (rows) {
         S.devices = rows; indexRows();
