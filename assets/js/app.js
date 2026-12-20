@@ -850,9 +850,11 @@
           if (touched[k]) return;
           var el = document.getElementById(map[k]);
           if (!el) return;
+          // البلوك والغرفة بيمسحوا لو النص الجديد ما فيهومش، عشان الأجزاء تفضل مطابقة للموقع
+          if (k === 'block' || k === 'room') { el.value = p[k]; return; }
+          // القسم والدور بنسيبهوم زي ما هما لو النص الجديد ما حددهمش
           if (k === 'area') { if (p.area) el.value = p.area; return; }
-          if (k === 'floor') { if (p.floor) el.value = p.floor; return; }
-          if (p[k]) el.value = p[k];
+          if (p.floor) el.value = p.floor;
         });
       });
     }
