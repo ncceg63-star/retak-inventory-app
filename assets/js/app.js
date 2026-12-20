@@ -43,7 +43,7 @@
   var S = {
     devices: [],
     byCode: {},
-    filters: { q: '', type: '', block: '', floor: '', area: '', state: '', review: '', sort: 'code' },
+    filters: { q: '', type: [], block: [], floor: [], area: [], state: [], review: [], sort: 'code' },
     shown: 60,
     ready: false,
     archivedView: false,
@@ -99,15 +99,23 @@
   function filtered() {
     var f = S.filters;
     var q = f.q.trim().toLowerCase();
+    function any(k) { return f[k] && f[k].length > 0; }
+    function hit(k, val) { return f[k].indexOf(val) > -1; }
+    function locHit(k, val) { return val ? hit(k, val) : hit(k, '__none__'); }
     var out = rowSource().filter(function (d) {
-      if (f.type && d.type !== f.type) return false;
-      if (f.block && (f.block === '__none__' ? !!d.block : d.block !== f.block)) return false;
-      if (f.floor && (f.floor === '__none__' ? !!d.floor : d.floor !== f.floor)) return false;
-      if (f.area && (f.area === '__none__' ? !!d.area : d.area !== f.area)) return false;
-      if (f.state && d.state !== f.state) return false;
-      if (f.review === 'yes' && !flagsOf(d).length) return false;
-      if (f.review === 'no' && flagsOf(d).length) return false;
-      if (f.review === 'unchecked' && (!flagsOf(d).length || d._reviewed)) return false;
+      if (any('type') && !hit('type', d.type)) return false;
+      if (any('block') && !locHit('block', d.block)) return false;
+      if (any('floor') && !locHit('floor', d.floor)) return false;
+      if (any('area') && !locHit('area', d.area)) return false;
+      if (any('state') && !hit('state', d.state)) return false;
+      if (any('review')) {
+        var fl = flagsOf(d).length;
+        var revOk = false;
+        if (hit('review', 'yes') && fl) revOk = true;
+        if (hit('review', 'no') && !fl) revOk = true;
+        if (hit('review', 'unchecked') && fl && !d._reviewed) revOk = true;
+        if (!revOk) return false;
+      }
       if (q) {
         var hay = [d.asset_code, d.name, d.serial, d.area, d.block, d.floor, d.room,
                    d.notes, d.type_ar, d.type_raw, d.location_raw].join(' ').toLowerCase();
@@ -129,9 +137,11 @@
 
   function filterQS() {
     var f = S.filters, parts = [];
-    ['q', 'type', 'block', 'floor', 'area', 'state', 'review', 'sort'].forEach(function (k) {
-      if (f[k]) parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(f[k]));
+    if (f.q) parts.push('q=' + encodeURIComponent(f.q));
+    MF_KEYS.forEach(function (k) {
+      (f[k] || []).forEach(function (v) { parts.push(k + '=' + encodeURIComponent(v)); });
     });
+    if (f.sort && f.sort !== 'code') parts.push('sort=' + encodeURIComponent(f.sort));
     if (S.archivedView) parts.push('arch=1');
     return parts.length ? '?' + parts.join('&') : '';
   }
@@ -142,13 +152,26 @@
     if (a) a.setAttribute('href', '#/print' + (filterQS() || ''));
   }
 
+  var MF_KEYS = ['type', 'block', 'floor', 'area', 'state', 'review'];
+  var REVIEW_LABELS = { yes: 'عليها ملاحظات', unchecked: 'لم تُراجَع بعد', no: 'سليمة من الملاحظات' };
+
+  function emptyFilters() {
+    return { q: '', type: [], block: [], floor: [], area: [], state: [], review: [], sort: 'code', arch: '' };
+  }
+
+  // الفلاتر المتعددة بتتكتب في العنوان كمفتاح مكرر: type=printer&type=scanner
   function readQS(qs) {
-    var f = { q: '', type: '', block: '', floor: '', area: '', state: '', review: '', sort: 'code', arch: '' };
+    var f = emptyFilters();
     if (qs) {
       qs.split('&').forEach(function (pair) {
         var kv = pair.split('=');
         var k = decodeURIComponent(kv[0] || ''), v = decodeURIComponent(kv[1] || '');
-        if (k in f) f[k] = v;
+        if (!(k in f)) return;
+        if (MF_KEYS.indexOf(k) > -1) {
+          if (v && f[k].indexOf(v) === -1) f[k].push(v);
+        } else {
+          f[k] = v;
+        }
       });
     }
     S.filters = f;
@@ -343,6 +366,39 @@
     return h;
   }
 
+  // قائمة فلتر متعددة القيم (مربعات اختيار) — بتفضل مريحة على الموبايل
+  function mfDrop(key, allLabel, opts) {
+    var sel = S.filters[key] || [];
+    var names = sel.map(function (v) { return mfLabel(key, v); });
+    var summary = !names.length ? allLabel : (names.length <= 2 ? names.join(' + ') : names.length + ' مختارين');
+    return '<details class="mf' + (sel.length ? ' is-on' : '') + '" data-mf="' + key + '" data-all="' + esc(allLabel) + '">' +
+      '<summary>' + esc(summary) + '</summary>' +
+      '<div class="mf-panel">' +
+        opts.map(function (o) {
+          return '<label class="mf-opt"><input type="checkbox" data-fk="' + key + '" value="' + esc(o.v) + '"' +
+            (sel.indexOf(o.v) > -1 ? ' checked' : '') + '>' +
+            '<span>' + esc(o.t) + '</span>' +
+            (o.n === undefined ? '' : '<b class="mf-n">' + num(o.n) + '</b>') + '</label>';
+        }).join('') +
+        '<div class="mf-actions">' +
+          '<button type="button" class="btn btn-2 btn-sm" data-mfclear="' + key + '">مسح</button>' +
+          '<button type="button" class="btn btn-sm" data-mfclose="' + key + '">تم</button>' +
+        '</div>' +
+      '</div>' +
+    '</details>';
+  }
+
+  function refreshMfSummaries() {
+    Array.prototype.forEach.call(document.querySelectorAll('.mf'), function (d) {
+      var key = d.getAttribute('data-mf');
+      var sel = S.filters[key] || [];
+      var names = sel.map(function (v) { return mfLabel(key, v); });
+      var sum = d.querySelector('summary');
+      if (sum) sum.textContent = !names.length ? d.getAttribute('data-all') : (names.length <= 2 ? names.join(' + ') : names.length + ' مختارين');
+      if (sel.length) d.classList.add('is-on'); else d.classList.remove('is-on');
+    });
+  }
+
   function renderDevices() {
     var rows = rowSource();
     var archTotal = archivedRows().length;
@@ -384,11 +440,11 @@
           '<span class="ic">🔍</span>' +
         '</div>' +
         '<div class="selects">' +
-          '<select id="f-type">' + optionList(typeOpts, S.filters.type, 'كل الأنواع') + '</select>' +
-          '<select id="f-state">' + optionList(stateOpts, S.filters.state, 'كل الحالات') + '</select>' +
-          '<select id="f-block">' + optionList(blockOpts, S.filters.block, 'كل البلوكات') + '</select>' +
-          '<select id="f-floor">' + optionList(floorOpts, S.filters.floor, 'كل الأدوار') + '</select>' +
-          '<select id="f-area">' + optionList(areaOpts, S.filters.area, 'كل المواقع (' + num(areaOpts.length) + ')') + '</select>' +
+          mfDrop('type', 'كل الأنواع', typeOpts) +
+          mfDrop('state', 'كل الحالات', stateOpts) +
+          mfDrop('block', 'كل البلوكات', blockOpts) +
+          mfDrop('floor', 'كل الأدوار', floorOpts) +
+          mfDrop('area', 'كل المواقع (' + num(areaOpts.length) + ')', areaOpts) +
           '<select id="f-sort">' +
             '<option value="code"' + (S.filters.sort === 'code' ? ' selected' : '') + '>ترتيب: الكود</option>' +
             '<option value="name"' + (S.filters.sort === 'name' ? ' selected' : '') + '>ترتيب: الاسم</option>' +
@@ -399,10 +455,10 @@
           '</select>' +
         '</div>' +
         '<div class="chips-row">' +
-          '<button class="toggle" data-review="" aria-pressed="' + (S.filters.review === '' ? 'true' : 'false') + '">الكل</button>' +
-          '<button class="toggle" data-review="yes" aria-pressed="' + (S.filters.review === 'yes' ? 'true' : 'false') + '">عليها ملاحظات</button>' +
-          '<button class="toggle" data-review="unchecked" aria-pressed="' + (S.filters.review === 'unchecked' ? 'true' : 'false') + '">لم تُراجَع بعد</button>' +
-          '<button class="toggle" data-review="no" aria-pressed="' + (S.filters.review === 'no' ? 'true' : 'false') + '">سليمة من الملاحظات</button>' +
+          '<button class="toggle" data-review="" aria-pressed="' + (!S.filters.review.length ? 'true' : 'false') + '">الكل</button>' +
+          '<button class="toggle" data-review="yes" aria-pressed="' + (S.filters.review.indexOf('yes') > -1 ? 'true' : 'false') + '">عليها ملاحظات</button>' +
+          '<button class="toggle" data-review="unchecked" aria-pressed="' + (S.filters.review.indexOf('unchecked') > -1 ? 'true' : 'false') + '">لم تُراجَع بعد</button>' +
+          '<button class="toggle" data-review="no" aria-pressed="' + (S.filters.review.indexOf('no') > -1 ? 'true' : 'false') + '">سليمة من الملاحظات</button>' +
           '<button class="toggle" id="btn-arch" aria-pressed="' + (S.archivedView ? 'true' : 'false') + '">🗄 المؤرشفة (' + num(archTotal) + ')</button>' +
           '<button class="toggle" id="btn-clear">مسح الفلاتر</button>' +
         '</div>' +
@@ -431,24 +487,57 @@
         renderListInto();
       }, 160);
     });
-    ['type', 'state', 'block', 'floor', 'area', 'sort'].forEach(function (k) {
-      var el = document.getElementById('f-' + k);
-      if (!el) return;
-      el.addEventListener('change', function () {
-        S.filters[k] = el.value;
+    var sortEl = document.getElementById('f-sort');
+    if (sortEl) sortEl.addEventListener('change', function () {
+      S.filters.sort = sortEl.value;
+      S.shown = 60;
+      syncPrintLink();
+      renderListInto();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.mf input[type=checkbox]'), function (cb) {
+      cb.addEventListener('change', function () {
+        var k = cb.getAttribute('data-fk'), v = cb.value;
+        var arr = S.filters[k] || (S.filters[k] = []);
+        var i = arr.indexOf(v);
+        if (cb.checked && i === -1) arr.push(v);
+        if (!cb.checked && i > -1) arr.splice(i, 1);
         S.shown = 60;
         syncPrintLink();
+        refreshMfSummaries();
         renderListInto();
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-mfclear]'), function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        S.filters[b.getAttribute('data-mfclear')] = [];
+        S.shown = 60;
+        syncPrintLink();
+        renderDevices();
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-mfclose]'), function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        var d = b.closest('.mf');
+        if (d) d.open = false;
       });
     });
     Array.prototype.forEach.call(document.querySelectorAll('[data-review]'), function (b) {
       b.addEventListener('click', function () {
-        S.filters.review = b.getAttribute('data-review');
+        var v = b.getAttribute('data-review');
+        var arr = S.filters.review;
+        if (!v) { arr.length = 0; } else {
+          var i = arr.indexOf(v);
+          if (i > -1) arr.splice(i, 1); else arr.push(v);
+        }
+        Array.prototype.forEach.call(document.querySelectorAll('[data-review]'), function (x) {
+          var xv = x.getAttribute('data-review');
+          var on = !xv ? !arr.length : arr.indexOf(xv) > -1;
+          x.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
         S.shown = 60;
         syncPrintLink();
-        Array.prototype.forEach.call(document.querySelectorAll('[data-review]'), function (x) {
-          x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
-        });
         renderListInto();
       });
     });
@@ -460,7 +549,7 @@
       setTab(S.archivedView ? 'archived' : 'devices');
     });
     document.getElementById('btn-clear').addEventListener('click', function () {
-      S.filters = { q: '', type: '', block: '', floor: '', area: '', state: '', review: '', sort: 'code' };
+      S.filters = emptyFilters();
       S.shown = 60;
       renderDevices();
     });
@@ -1621,21 +1710,30 @@
      ========================================================================== */
   var PRINT = { reportRows: 20, labelCols: 3, labelRows: 7 };
 
+  function mfLabel(key, v) {
+    if (key === 'type') {
+      var lbl = v;
+      S.devices.forEach(function (d) { if (d.type === v) lbl = typeAr(d); });
+      return lbl;
+    }
+    if (key === 'state') return (STATES[v] || {}).ar || v;
+    if (key === 'review') return REVIEW_LABELS[v] || v;
+    return v === '__none__' ? 'بدون' : v;
+  }
+
   function filtersText() {
     var f = S.filters, parts = [];
     if (f.q) parts.push('بحث: «' + f.q + '»');
-    if (f.type) {
-      var lbl = f.type;
-      S.devices.forEach(function (d) { if (d.type === f.type) lbl = typeAr(d); });
-      parts.push('النوع: ' + lbl);
+    function add(key, title) {
+      if (!f[key] || !f[key].length) return;
+      parts.push(title + ': ' + f[key].map(function (v) { return mfLabel(key, v); }).join(' أو '));
     }
-    if (f.state) parts.push('الحالة: ' + ((STATES[f.state] || {}).ar || f.state));
-    if (f.block) parts.push('البلوك: ' + (f.block === '__none__' ? 'بدون' : f.block));
-    if (f.floor) parts.push('الدور: ' + (f.floor === '__none__' ? 'بدون' : f.floor));
-    if (f.area) parts.push('الموقع: ' + (f.area === '__none__' ? 'بدون' : f.area));
-    if (f.review === 'yes') parts.push('عليها ملاحظات');
-    if (f.review === 'unchecked') parts.push('لم تُراجَع بعد');
-    if (f.review === 'no') parts.push('سليمة من الملاحظات');
+    add('type', 'النوع');
+    add('state', 'الحالة');
+    add('block', 'البلوك');
+    add('floor', 'الدور');
+    add('area', 'الموقع');
+    add('review', 'المراجعة');
     if (S.archivedView) parts.push('المؤرشفة');
     return parts.length ? parts.join(' · ') : 'كل الأجهزة النشطة';
   }
@@ -1900,12 +1998,10 @@
     if (!b) return;
     var k = b.getAttribute('data-filter');
     var v = b.getAttribute('data-value');
-    var f = { q: '', type: '', block: '', floor: '', area: '', state: '', review: '', sort: 'code', arch: '' };
-    if (k === 'type') f.type = v;
-    if (k === 'block') f.block = (v === 'بدون بلوك' ? '' : v);
-    if (k === 'floor') f.floor = (v === 'بدون دور' ? '' : v);
-    var qs = Object.keys(f).filter(function (x) { return f[x]; })
-      .map(function (x) { return encodeURIComponent(x) + '=' + encodeURIComponent(f[x]); }).join('&');
+    var qs = '';
+    if (k === 'type' && v) qs = 'type=' + encodeURIComponent(v);
+    else if (k === 'block') qs = 'block=' + encodeURIComponent(v === 'بدون بلوك' ? '__none__' : v);
+    else if (k === 'floor') qs = 'floor=' + encodeURIComponent(v === 'بدون دور' ? '__none__' : v);
     location.hash = '#/devices' + (qs ? '?' + qs : '');
   });
 

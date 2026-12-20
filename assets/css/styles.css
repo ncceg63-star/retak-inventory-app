@@ -192,6 +192,30 @@ select{width:100%; padding:10px 10px; border:1px solid var(--line-2); border-rad
 }
 
 
+
+/* ===== فلاتر متعددة القيم ===== */
+.mf{position:relative; border:1px solid var(--line-2); border-radius:11px; background:#fff}
+.mf>summary{list-style:none; cursor:pointer; padding:10px 12px; font-size:14px; display:flex;
+  align-items:center; justify-content:space-between; gap:8px; min-height:44px}
+.mf>summary::-webkit-details-marker{display:none}
+.mf>summary::after{content:'▾'; color:var(--muted); font-size:12px; flex:0 0 auto}
+.mf.is-on{border-color:var(--brand); background:#f1f8f7}
+.mf.is-on>summary{font-weight:700; color:var(--brand-2)}
+.mf-panel{position:absolute; z-index:40; inset-inline:0; top:calc(100% + 6px); background:#fff;
+  border:1px solid var(--line-2); border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,.16);
+  padding:8px; max-height:320px; overflow:auto; min-width:230px}
+.mf-opt{display:flex; align-items:center; gap:9px; padding:9px 6px; font-size:14px; border-radius:9px}
+.mf-opt:active{background:#f4f7f6}
+.mf-opt input{width:20px; height:20px; accent-color:var(--brand); flex:0 0 auto}
+.mf-opt span{flex:1 1 auto; min-width:0}
+.mf-n{color:var(--muted); font-size:12px; font-weight:600; flex:0 0 auto}
+.mf-actions{display:flex; gap:6px; justify-content:flex-end; padding:6px 2px 2px;
+  border-top:1px solid var(--line); margin-top:6px; position:sticky; bottom:-8px; background:#fff}
+@media(max-width:560px){
+  .mf-panel{position:fixed; inset-inline:10px; top:auto; bottom:10px; max-height:62vh; min-width:0;
+    box-shadow:0 -8px 30px rgba(0,0,0,.22)}
+}
+
 /* ===== التحديد المتعدد ===== */
 .sel-bar{display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:#fff; border:1px solid var(--line-2);
   border-radius:12px; padding:8px 10px; margin:8px 0}
