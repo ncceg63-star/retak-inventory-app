@@ -734,6 +734,15 @@
       return '<option value="' + k + '"' + (d.state === k ? ' selected' : '') + '>' + STATES[k].ar + '</option>';
     }).join('');
 
+    // نفس قائمة الأنواع المستخدمة في شاشة الإضافة
+    var cats = typeCatalog();
+    var hasType = cats.some(function (c) { return c.type === d.type; });
+    if (d.type && !hasType) cats.push({ type: d.type, ar: d.type_ar || d.type, raw: d.type_raw || d.type });
+    var typeOpts = cats.map(function (c) {
+      return '<option value="' + esc(c.type) + '"' + (d.type === c.type ? ' selected' : '') + '>' +
+        esc(c.ar) + (c.raw && c.raw !== c.ar ? ' (' + esc(c.raw) + ')' : '') + '</option>';
+    }).join('');
+
     view.innerHTML =
       '<div class="card">' +
         '<div class="card-h"><h2>تعديل: ' + esc(d.asset_code) + '</h2></div>' +
@@ -742,6 +751,10 @@
           'سيب أي خانة مش متأكد منها زي ما هي بدل ما تخمّن.' +
         '</p>' +
         '<form class="form" id="edit-form">' +
+          '<div class="field"><label for="e-type">النوع</label>' +
+            '<select id="e-type" name="type">' + typeOpts + '</select>' +
+            '<span class="help">تغيير النوع بينقل الجهاز لقسمه الجديد في اللوحة والأعداد على طول.</span>' +
+          '</div>' +
           '<div class="field"><label for="e-state">الحالة على الأرض</label>' +
             '<select id="e-state" name="state">' + stateOpts + '</select>' +
             '<span class="help">«لم يُتحقق» = لسه ما حدش شاف الجهاز. «يعمل» و«لا يعمل» و«مفقود» بتسجلها انت بعد المعاينة.</span>' +
@@ -782,16 +795,28 @@
     document.getElementById('edit-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
       var fd = new FormData(ev.target);
-      var patch = {
-        state: fd.get('state'),
-        serial: (fd.get('serial') || '').trim(),
-        block: (fd.get('block') || '').trim(),
-        floor: (fd.get('floor') || '').trim(),
-        area: (fd.get('area') || '').trim(),
-        room: (fd.get('room') || '').trim(),
-        notes: (fd.get('notes') || '').trim(),
-        _reviewed: true
-      };
+      // بنكتب الحقول اللي اتغيرت بس — القيم المحاسبية والتواريخ ما بتتبعتش خالص
+      var patch = { _reviewed: true };
+      function put(k, v) {
+        var now = (d[k] === null || d[k] === undefined) ? '' : String(d[k]);
+        var next = (v === null || v === undefined) ? '' : String(v);
+        if (now !== next) patch[k] = next;
+      }
+      put('state', fd.get('state'));
+      put('serial', (fd.get('serial') || '').trim());
+      put('block', (fd.get('block') || '').trim());
+      put('floor', (fd.get('floor') || '').trim());
+      put('area', (fd.get('area') || '').trim());
+      put('room', (fd.get('room') || '').trim());
+      put('notes', (fd.get('notes') || '').trim());
+      var newType = String(fd.get('type') || '');
+      if (newType && newType !== d.type) {
+        var picked = null;
+        cats.forEach(function (c) { if (c.type === newType) picked = c; });
+        patch.type = newType;
+        patch.type_ar = picked ? picked.ar : newType;
+        patch.type_raw = picked ? picked.raw : newType;
+      }
       Store.save(code, patch).then(function () {
         return Store.all();
       }).then(function (rows) {

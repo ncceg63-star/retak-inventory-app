@@ -22,7 +22,7 @@
 
   var LS_KEY = 'retak_inventory_edits_v1';
   var ADD_KEY = 'retak_inventory_added_v1';   // الأجهزة المضافة من التطبيق (وضع محلي بس)
-  var EDITABLE = ['state', 'serial', 'block', 'floor', 'area', 'room', 'notes'];
+  var EDITABLE = ['state', 'serial', 'block', 'floor', 'area', 'room', 'notes', 'type', 'type_ar', 'type_raw'];
   var SYSTEM = ['archived', 'archived_at'];   // بتتكتب من أزرار الأرشفة بس
   var MODE = (global.RETAK_MODE === 'firebase') ? 'firebase' : 'local';
 
